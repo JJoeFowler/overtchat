@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClaimedRun } from "@/lib/db/scheduledTasks";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
 import { createTestDatabase } from "./test-database";
+
+const notes = collectNotes();
 
 vi.mock("server-only", () => ({}));
 const fixture = vi.hoisted(() => ({ db: null as unknown }));
@@ -174,5 +177,31 @@ describe("the scheduler", () => {
     expect(runner.runScheduledTask).toHaveBeenCalledOnce();
     log.mockRestore();
     expect(raw.prepare("SELECT count(*) AS n FROM scheduled_task_runs").get()).toEqual({ n: 2 });
+  });
+
+  /**
+   * The next look is planned at the end of each one. A failure that skipped
+   * this would stop all schedules until the server is started again, without
+   * anybody noticing.
+   */
+  it("notes a check that failed and checks again", async () => {
+    // Arrange: a clock that looks every second, and a database without the
+    // table.
+    vi.useFakeTimers();
+    vi.stubEnv("OVERTCHAT_SCHEDULED_TASKS_TICK_MS", "1000");
+    startScheduledTasks();
+    raw.exec("ALTER TABLE scheduled_tasks RENAME TO elsewhere");
+    try {
+      // Act: let two looks pass.
+      await vi.advanceTimersByTimeAsync(2000);
+    } finally {
+      // The database is shared with the other tests.
+      raw.exec("ALTER TABLE elsewhere RENAME TO scheduled_tasks");
+      stopScheduledTasks();
+    }
+    // Assert: two notes, which proves that the clock went on after the first
+    // failure.
+    expect(notes).toHaveLength(2);
+    expectNote(notes, "scheduled", "looking for due tasks failed", { error: "SqliteError: no such table: scheduled_tasks" });
   });
 });

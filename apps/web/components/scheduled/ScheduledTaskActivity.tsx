@@ -10,6 +10,7 @@ import {
   unreadRunChatIds,
   type ScheduledTaskActivityRun,
 } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { toast } from "@/components/ui/toast";
 import {
   playAgentAlertSound,
@@ -60,12 +61,25 @@ export function useScheduledTaskRunActivity() {
 /** One alert per run across this browser's tabs: the first to see it tells. */
 const ALERTED_KEY = "overtchat:scheduled-run-alerts";
 
+/**
+ * Decides whether this tab may announce that a run has ended, so that several
+ * open tabs don't all do it.
+ *
+ * The first tab writes the run's id to the local storage, and the others find
+ * it there. The last 50 ids are kept. Two tabs that look at the very same
+ * moment can still both announce it, since reading and writing aren't one step.
+ *
+ * @param runId - The run that ended.
+ * @returns False if another tab has announced it. If storage fails, that is
+ *   noted and the answer is true: being told twice is better than not at all.
+ */
 function claimRunAlert(runId: string): boolean {
   try {
     const told = JSON.parse(localStorage.getItem(ALERTED_KEY) ?? "[]") as string[];
     if (told.includes(runId)) return false;
     localStorage.setItem(ALERTED_KEY, JSON.stringify([...told, runId].slice(-50)));
-  } catch {
+  } catch (error) {
+    noteErrorKind("storage", "the browser's storage failed", error, { used: "scheduled runs" });
     // Without storage every tab tells; better twice than not at all.
   }
   return true;
@@ -162,9 +176,21 @@ function useDocumentVisible(): boolean {
 }
 
 /**
- * Keeps an open page in step with runs the server starts by its own clock:
- * a run that starts or ends refreshes the chat list, and a result is marked
- * as seen once its chat is on screen.
+ * Keeps an open page in step with runs the server starts by its own clock: a
+ * run that starts or ends refreshes the chat list, and a result is marked as
+ * seen once its chat is on screen.
+ *
+ * @remarks
+ * It draws nothing and is mounted once for the page. The runs are fetched again
+ * and again, so they are first turned into a short text, a signature, and only
+ * a change of that refreshes anything. The first signature after loading is no
+ * change.
+ *
+ * A result counts as seen while its chat is open and the page is visible. Its
+ * mark is removed here at once, and the runs are fetched again after the server
+ * has answered. If telling the server fails, that is only noted. The runs are
+ * fetched again then too, and as soon as they say that the result is unread,
+ * the report is sent again.
  */
 export function ScheduledTaskActivity() {
   const queryClient = useQueryClient();
@@ -188,7 +214,8 @@ export function ScheduledTaskActivity() {
     openChatId !== null && unreadRunChatIds(runs).has(openChatId);
   useEffect(() => {
     if (!openIsUnread || !visible || !openChatId) return;
-    void markScheduledRunsSeen(queryClient, openChatId).catch(() => undefined);
+    void markScheduledRunsSeen(queryClient, openChatId).catch((error) =>
+      noteErrorKind("scheduled", "marking a run as seen failed", error, { chatId: openChatId }));
   }, [openChatId, openIsUnread, queryClient, visible]);
 
   return null;

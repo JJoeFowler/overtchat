@@ -1,3 +1,6 @@
+/** What a coding agent offers in a workspace, such as its models. */
+
+import { noteConnectorError } from "@/lib/agents/connector/note";
 import { auth } from "@/lib/auth/server";
 import {
   connectionErrorMessage,
@@ -11,8 +14,27 @@ import {
   isAgentProviderId,
 } from "@overtchat/agent-bridge";
 
+/** Seconds this route may run. The agent may have to be started to answer. */
 export const maxDuration = 150;
 
+/**
+ * Reads the catalog of an agent for a workspace.
+ *
+ * It requires a signed-in administrator who owns the workspace (401, 403, 404).
+ * `provider` in the query picks the agent, since a machine can have several. A
+ * missing or unknown one falls back to the agent the workspace was added with,
+ * and if this version doesn't know that one either, the answer is 400.
+ *
+ * The connector's answer must fit the schema and must be about the agent that
+ * was asked for. Otherwise one agent's models would be offered for another.
+ *
+ * A failure is noted in the log with the workspace's id and the agent, and
+ * answered as 400 with a message that names the agent.
+ *
+ * @param req - The request; only its headers and query are read.
+ * @param params - The workspace's id from the address.
+ * @returns 200 with the catalog, or one of the errors above.
+ */
 export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -56,6 +78,7 @@ export async function GET(
     }
     return Response.json(catalog);
   } catch (error) {
+    noteConnectorError("reading an agent's catalog failed", error, { workspaceId: id, provider });
     return Response.json(
       {
         error: connectionErrorMessage(error, provider),

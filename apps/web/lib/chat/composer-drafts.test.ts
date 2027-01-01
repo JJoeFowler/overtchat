@@ -8,6 +8,9 @@ import {
   writeComposerDraft,
   type ComposerDraftStorage,
 } from "./composer-drafts";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 class MemoryStorage implements ComposerDraftStorage {
   private readonly values = new Map<string, string>();
@@ -78,5 +81,14 @@ describe("composer drafts", () => {
 
     expect(readComposerDraft("user", "chat", storage)).toBe("");
     expect(writeComposerDraft("user", "chat", "text", storage)).toBe(false);
+    // A draft that is gone after a reload can only be explained by these notes.
+    // A full storage and a forbidden one must be told apart, so the browser's
+    // own words are kept.
+    expectNote(notes, "storage", "writing to the browser's storage failed", {
+      used: "drafts", error: "QuotaExceededError: Full", code: 22,
+    });
+    expectNote(notes, "storage", "reading the browser's storage failed", {
+      used: "drafts", error: "SecurityError: Denied", code: 18,
+    });
   });
 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 
 let context: AudioContext | undefined;
 /** When each sound's current playback ends, on the audio clock. */
@@ -8,12 +9,21 @@ const playingUntil = new Map<string, number>();
 /** How long a page gets to start its audio before an alert goes without. */
 const START_WAIT_MS = 300;
 
+/**
+ * The page's one audio output, which all alerts share. It is opened when it is
+ * first needed and again if it was closed.
+ *
+ * @returns The output, which may still wait for a click before it makes any
+ *   sound. Undefined where the browser has none and when opening it failed,
+ *   which is noted in the log. The alert then goes without a sound.
+ */
 function audioContext(): AudioContext | undefined {
   if (typeof AudioContext === "undefined") return undefined;
   if (!context || context.state === "closed") {
     try {
       context = new AudioContext();
-    } catch {
+    } catch (error) {
+      noteErrorKind("alerts", "opening the audio output failed", error);
       return undefined;
     }
     // A new context's clock starts over.

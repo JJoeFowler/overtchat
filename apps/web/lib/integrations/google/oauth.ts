@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { IntegrationError } from "@/lib/integrations/errors";
 
 /**
@@ -130,6 +131,22 @@ interface TokenResponse {
   error_description?: unknown;
 }
 
+/**
+ * Asks Google for tokens, with a code from a new sign-in or with a refresh
+ * token.
+ *
+ * Its errors tell apart who has to act: the person signs in again
+ * (`invalid_grant`), an administrator checks the server's own access
+ * (`invalid_client`), or nobody does and it is tried again later. Only a
+ * request that never reached Google is noted here; for the others the callers
+ * know more.
+ *
+ * @param client - The server's own ID and secret at Google.
+ * @param grant - What is exchanged, in the names of Google's form.
+ * @returns The tokens, with the time at which the access ends.
+ * @throws {IntegrationError} In words for the person, with at most the short
+ *   code of Google's error.
+ */
 async function requestTokens(
   client: GoogleOauthClient,
   grant: Record<string, string>,
@@ -146,7 +163,8 @@ async function requestTokens(
       }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-  } catch {
+  } catch (error) {
+    noteErrorKind("integrations", "reaching Google to sign in failed", error);
     throw new IntegrationError("Could not reach Google. Try again.", 502);
   }
   const body = (await response.json().catch(() => ({}))) as TokenResponse;
@@ -208,7 +226,14 @@ export function refreshAccessToken(
   });
 }
 
-/** Withdraws a grant at Google. Failure is not reported: the token may already be dead. */
+/**
+ * Withdraws a grant at Google. Failure is not reported: the token may already
+ * be dead. The connection is removed here either way. If Google couldn't be
+ * reached, that is noted in the log, because the app then still stands in the
+ * person's Google account.
+ *
+ * @param token - A refresh or access token. Google withdraws both together.
+ */
 export async function revokeToken(token: string): Promise<void> {
   try {
     await fetch(endpoint("revocation"), {
@@ -217,11 +242,22 @@ export async function revokeToken(token: string): Promise<void> {
       body: new URLSearchParams({ token }),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-  } catch {
+  } catch (error) {
+    noteErrorKind("integrations", "revoking a Google sign-in failed", error);
     // The connection is removed locally either way.
   }
 }
 
+/**
+ * Asks Gmail whose mailbox a token opens. The settings show it, so that people
+ * with several accounts see which one they connected.
+ *
+ * @param accessToken - A token that was just issued.
+ * @returns The address.
+ * @throws {IntegrationError} When Gmail can't be reached, which is also noted
+ *   in the log, refuses, or gives no address. A refusal usually means that the
+ *   Gmail API isn't switched on, and the error says so.
+ */
 export async function fetchGmailAddress(accessToken: string): Promise<string> {
   let response: Response;
   try {
@@ -229,7 +265,8 @@ export async function fetchGmailAddress(accessToken: string): Promise<string> {
       headers: { Authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-  } catch {
+  } catch (error) {
+    noteErrorKind("integrations", "reaching Gmail failed", error);
     throw new IntegrationError("Could not reach Gmail. Try again.", 502);
   }
   const body = (await response.json().catch(() => ({}))) as {
@@ -246,7 +283,16 @@ export async function fetchGmailAddress(accessToken: string): Promise<string> {
   return body.emailAddress;
 }
 
-/** A Google account's own calendar is named by the account's address. */
+/**
+ * Asks Google Calendar whose calendar a token opens. A Google account's own
+ * calendar is named by the account's address, so no further permission is
+ * needed to learn it.
+ *
+ * @param accessToken - A token that was just issued.
+ * @returns The address.
+ * @throws {IntegrationError} When the calendar can't be reached, which is also
+ *   noted in the log, refuses, or has no address for a name.
+ */
 export async function fetchCalendarAddress(accessToken: string): Promise<string> {
   let response: Response;
   try {
@@ -254,7 +300,8 @@ export async function fetchCalendarAddress(accessToken: string): Promise<string>
       headers: { Authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-  } catch {
+  } catch (error) {
+    noteErrorKind("integrations", "reaching Google Calendar failed", error);
     throw new IntegrationError("Could not reach Google Calendar. Try again.", 502);
   }
   const body = (await response.json().catch(() => ({}))) as { id?: unknown };

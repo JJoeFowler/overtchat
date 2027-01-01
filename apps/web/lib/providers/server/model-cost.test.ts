@@ -12,6 +12,9 @@ import {
   estimateImageGenerationCost,
   sumEstimatedGenerationCosts,
 } from "./model-cost";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 function usage({
   input,
@@ -285,6 +288,7 @@ describe("model cost estimation", () => {
 
     catalogSpy.mockRestore();
     consoleSpy.mockRestore();
+    expectNote(notes, "usage", "working out a reply's cost failed", { error: "Error" });
   });
 
   it("sums per-call estimates without reapplying pricing tiers", () => {

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { useTranslation } from "react-i18next";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
@@ -13,6 +14,19 @@ import { cn } from "@/lib/utils";
 import { motionClasses } from "@/lib/motion";
 import { SettingsActions, SettingsNotice } from "../SettingsRows";
 
+/**
+ * The dialog in which an administrator turns off somebody's two-factor sign-in,
+ * for example after a lost phone. That person is signed out everywhere and can
+ * set it up again.
+ *
+ * @remarks
+ * The administrator's own password is needed as well, because this makes
+ * another account less safe. The dialog can't be closed while the request runs.
+ *
+ * @param props.target - The person whose two-factor sign-in is removed.
+ * @param props.onClose - Called after a success and on cancel.
+ * @param props.onReset - Called after a success only, to fetch the list again.
+ */
 export function ResetTwoFactorDialog({
   target,
   onClose,
@@ -27,6 +41,11 @@ export function ResetTwoFactorDialog({
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  /**
+   * Asks the server to remove the second factor. A refusal, such as a wrong
+   * password, is shown but not noted. A request that fails is noted, without
+   * the person, and shown.
+   */
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (submitting) return;
@@ -49,7 +68,8 @@ export function ResetTwoFactorDialog({
       });
       onReset();
       onClose();
-    } catch {
+    } catch (error) {
+      noteErrorKind("users", "resetting two-factor sign-in failed", error);
       setError(t("users.resetTwoFactorDialog.networkError"));
     } finally {
       setSubmitting(false);

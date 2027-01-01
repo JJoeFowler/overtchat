@@ -35,6 +35,9 @@ import {
   scoreConditions,
   scoringPrompt,
 } from "./score";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const modelConfig = {
   id: "scorer",
@@ -261,6 +264,11 @@ describe("scoring call", () => {
       finishReason: "stop",
     });
     warn.mockRestore();
+    // The turn goes to the default model without a word, so the log has to say
+    // why. The model's answer stays out of it.
+    expectNote(notes, "models", "scoring a router's conditions failed", {
+      error: "AI_NoObjectGeneratedError",
+    });
   });
 
   it("scores nothing when the call fails, without throwing", async () => {

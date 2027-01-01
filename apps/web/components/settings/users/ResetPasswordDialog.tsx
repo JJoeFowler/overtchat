@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { useTranslation } from "react-i18next";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
@@ -13,6 +14,19 @@ import { cn } from "@/lib/utils";
 import { motionClasses } from "@/lib/motion";
 import { SettingsActions, SettingsNotice } from "../SettingsRows";
 
+/**
+ * The dialog in which an administrator gives somebody a new password. That
+ * person is signed out everywhere.
+ *
+ * @remarks
+ * The administrator's own password is needed as well, so that an unlocked
+ * computer isn't enough to take over accounts. The new one is typed twice,
+ * because it can't be read. The dialog can't be closed while the request runs,
+ * and the passwords are gone when it's removed.
+ *
+ * @param props.target - The person whose password is replaced.
+ * @param props.onClose - Called after a success and on cancel.
+ */
 export function ResetPasswordDialog({
   target,
   onClose,
@@ -27,6 +41,11 @@ export function ResetPasswordDialog({
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  /**
+   * Compares the two new passwords and asks the server to replace the old one.
+   * A refusal, such as a wrong password, is shown but not noted. A request that
+   * fails is noted, without the person or a password, and shown.
+   */
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (submitting) return;
@@ -52,7 +71,8 @@ export function ResetPasswordDialog({
         }),
       });
       onClose();
-    } catch {
+    } catch (error) {
+      noteErrorKind("users", "resetting a password failed", error);
       setError(t("users.resetPasswordDialog.networkError"));
     } finally {
       setSubmitting(false);

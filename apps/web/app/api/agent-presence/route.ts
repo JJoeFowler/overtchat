@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { auth } from "@/lib/auth/server";
 import { connectionAccessError } from "@/lib/agents/access";
+import { AGENT_PRESENCE_MAX_IDLE_MS } from "@/lib/notifications/agentNotification";
 import { agentClientRegistry } from "@/lib/notifications/presence";
 
 const presenceSchema = z.strictObject({
@@ -9,7 +10,7 @@ const presenceSchema = z.strictObject({
   viewing: z.string().min(1).max(200).nullable(),
   notify: z.boolean(),
   // A day is as idle as it gets; clients that predate this leave it out.
-  idleMs: z.number().int().min(0).max(86_400_000).optional(),
+  idleMs: z.number().int().min(0).max(AGENT_PRESENCE_MAX_IDLE_MS).optional(),
 });
 
 /** A web or desktop client's heartbeat: whether it can be seen and what it shows. */

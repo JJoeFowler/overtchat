@@ -1,3 +1,8 @@
+/**
+ * Takes in what Host Connectors report: answers to requests, and events of
+ * their agents.
+ */
+
 import {
   HOST_CONNECTOR_EVENT_BATCH_LIMIT,
   HOST_CONNECTOR_EVENT_BATCH_BYTES,
@@ -7,11 +12,35 @@ import {
   isHostConnectorEventFragment,
   type HostConnectorEventBatch,
 } from "@overtchat/agent-bridge";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
+import { noteConnectorError } from "@/lib/agents/connector/note";
 import { authenticateHostConnector } from "@/lib/agents/connector/auth";
 import { hostConnectorBroker } from "@/lib/agents/connector/broker";
 import { touchHostConnector } from "@/lib/db/hostConnectors";
 import { connectorEventFragments } from "@/lib/agents/connector/eventFragments";
 
+/**
+ * Accepts one batch of events from a connector and confirms it.
+ *
+ * 1. The connector shows its own credential (401). A different protocol version
+ *    is refused as 409 with the instruction to update.
+ * 2. An announced size over the limit is refused (413) before the body is read.
+ * 3. The body must have the right form (400): either events, or one piece of an
+ *    event that was too large for a single request. A body that isn't JSON or
+ *    breaks off is also noted.
+ * 4. The broker takes the events in, a piece only once it is complete. Then the
+ *    connector's last contact and its version are saved.
+ *
+ * The answer says up to which event all has been taken in, so that the
+ * connector can forget those and send the rest again.
+ *
+ * A failure while taking them in is noted in the log with the connector's id
+ * and the number of events, but not with their content, and answered as 400.
+ * The last contact isn't saved then.
+ *
+ * @param request - The connector's request.
+ * @returns 200 with the confirmation, or one of the errors above.
+ */
 export async function POST(request: Request) {
   const connector = authenticateHostConnector(request);
   if (!connector) return new Response("Unauthorized", { status: 401 });
@@ -37,7 +66,11 @@ export async function POST(request: Request) {
     );
   const batch = (await request
     .json()
-    .catch(() => null)) as HostConnectorEventBatch | null;
+    .catch((error) => {
+      // The error of a broken text repeats a part of it.
+      noteErrorKind("agents", "could not read what a connector sent", error, { connectorId: connector.id });
+      return null;
+    })) as HostConnectorEventBatch | null;
   if (
     !batch ||
     !isHostConnectorProtocolVersion(batch.protocolVersion) ||
@@ -80,6 +113,9 @@ export async function POST(request: Request) {
     );
     return Response.json(ack);
   } catch (error) {
+    noteConnectorError("taking in a connector's events failed", error, {
+      connectorId: connector.id, events: batch.events.length,
+    });
     return Response.json(
       {
         error:

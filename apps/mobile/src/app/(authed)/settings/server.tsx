@@ -12,6 +12,17 @@ import {
   Label,
   useAction,
 } from "@/components/settings/SettingsUI";
+import { noteErrorKind } from "@/lib/noteFailures";
+
+/**
+ * The settings page with the server's address, and the way to another server.
+ *
+ * Changing it signs out first, because a session belongs to one server. Before
+ * that, this phone's notifications are turned off, while the session still
+ * allows it. A failure of that is noted and doesn't stop the change. Then the
+ * address is forgotten and the sign-in client with it, which brings the app
+ * back to its first screen.
+ */
 export default function Server() {
   const { t } = useTranslation();
   const session = getAuthClient().useSession();
@@ -42,7 +53,9 @@ export default function Server() {
                         .then((cookie) =>
                           revokeNotifications({ server, userId: session.data?.user.id ?? "", cookie }),
                         )
-                        .catch(() => {});
+                        .catch((error) =>
+                          noteErrorKind("notifications", "could not turn off notifications on sign-out", error),
+                        );
                       const result = await getAuthClient().signOut();
                       if (result.error)
                         throw new Error(

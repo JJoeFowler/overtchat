@@ -22,6 +22,7 @@ import {
   isAgentHistorySearch,
   prependAgentHistoryPage,
 } from "@overtchat/agent-bridge";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import {
   applyEnvelopeToReplica,
   applyLegacyEnvelopeToReplica,
@@ -94,6 +95,24 @@ function isRetryableSessionOpenError(error: unknown): boolean {
   return error instanceof TypeError;
 }
 
+/**
+ * Loads a coding agent session, or only what happened since the last time.
+ *
+ * With a copy at hand, its position in the events is sent along, and the server
+ * can answer with the newer events alone. The answer has to belong to this
+ * session.
+ *
+ * The newer events may not fit onto the copy. Asking again from the same
+ * position would bring the same events, so the whole session is loaded instead,
+ * and the log keeps that it happened. Without a copy to start from this can't
+ * happen twice.
+ *
+ * @param id - The session.
+ * @param current - The copy that this page has, if any.
+ * @returns The new copy.
+ * @throws {Error} When the server refuses or can't be reached, or when the
+ *   answer can't be used.
+ */
 async function fetchAgentSession(
   id: string,
   current?: AgentSessionReplica,
@@ -134,10 +153,37 @@ async function fetchAgentSession(
   } catch (error) {
     // The same cursor would be answered with the same events again.
     if (!current?.cursor || !sync || sync.reset) throw error;
+    noteErrorKind("agents", "continuing a session failed, loading all of it", error, { sessionId: id });
     return fetchAgentSession(id);
   }
 }
 
+/**
+ * Holds one coding agent session and keeps it live.
+ *
+ * The query cache holds the session. `replicaRef` holds the same for the event
+ * handlers, which run between renders and must not work with an old copy.
+ *
+ * - The query loads the session. Live events may have brought something newer
+ *   meanwhile, and then that is kept.
+ * - One effect repeats a failed first load after 1, 2, 4 and up to 30 seconds,
+ *   for errors that can pass.
+ * - One effect copies what the query loaded into `replicaRef`.
+ * - One effect opens the live connection as soon as there is a session. Each
+ *   event is applied to the copy, and one that was already seen is ignored. A
+ *   changed state, a synchronization and a snapshot also make the list of
+ *   sessions load again.
+ *
+ * Whatever goes wrong with the live connection has one answer, `reconcile`:
+ * close it, load what was missed, and connect again. That goes for a lost
+ * connection, a message that isn't JSON, which is noted in the log, one that
+ * has another form, which isn't, and events that don't fit. If loading fails,
+ * too, it is noted and tried again after the same growing pauses.
+ *
+ * @param id - The session. Another one starts over.
+ * @returns The query with the session, `streamStatus` for the display, and
+ *   `history`, which loads an older page of the conversation.
+ */
 export function useAgentSession(id: string) {
   const queryClient = useQueryClient();
   const replicaRef = useRef<AgentSessionReplica | null>(null);
@@ -309,7 +355,8 @@ export function useAgentSession(id: string) {
         let sync: unknown;
         try {
           sync = JSON.parse((event as MessageEvent<string>).data);
-        } catch {
+        } catch (error) {
+          noteErrorKind("agents", "a message from the server could not be read", error, { sessionId: id });
           void reconcile();
           return;
         }
@@ -333,7 +380,8 @@ export function useAgentSession(id: string) {
         let envelope: unknown;
         try {
           envelope = JSON.parse((event as MessageEvent<string>).data);
-        } catch {
+        } catch (error) {
+          noteErrorKind("agents", "a message from the server could not be read", error, { sessionId: id });
           void reconcile();
           return;
         }
@@ -384,7 +432,8 @@ export function useAgentSession(id: string) {
         commit(next);
         reconcileAttempt = 0;
         connect();
-      } catch {
+      } catch (error) {
+        noteErrorKind("agents", "loading a session failed, trying again", error, { sessionId: id });
         scheduleReconciliation();
       } finally {
         reconciling = false;

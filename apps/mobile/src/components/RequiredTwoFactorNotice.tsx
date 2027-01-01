@@ -5,10 +5,25 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { getAuthClient } from "@/lib/auth/client";
 import { useServerUrl } from "@/lib/server-url";
 import { useTheme } from "@/lib/theme";
+import { noteErrorKind, noteLinkFailed } from "@/lib/noteFailures";
+import { toastError } from "@/lib/toast";
 
 /**
- * Shown instead of the app to administrators who haven't set up two-factor on
- * a server that requires it. Setup happens on the web.
+ * Shown instead of the app to administrators who haven't set up two-factor on a
+ * server that requires it. Setup happens on the web.
+ *
+ * It has three ways on:
+ *
+ * - The main button opens the server's account settings in the browser. If the
+ *   phone can't open it, that is noted without the address, and nothing is
+ *   shown.
+ * - "I have set it up" only asks the caller to look again, as this screen can't
+ *   know what happened in the browser.
+ * - Signing out runs once at a time. The session is read again afterwards, so
+ *   that the app notices it is gone and leaves this screen.
+ *
+ * @param onCheckAgain - Called to ask the server again whether two-factor is
+ *   still missing.
  */
 export function RequiredTwoFactorNotice({ onCheckAgain }: { onCheckAgain: () => void }) {
   const { colors, radii, fonts } = useTheme();
@@ -17,12 +32,24 @@ export function RequiredTwoFactorNotice({ onCheckAgain }: { onCheckAgain: () => 
   const session = getAuthClient().useSession();
   const [signingOut, setSigningOut] = useState(false);
 
+  /**
+   * Signs out and has the session read again, which leaves this page. A second
+   * tap meanwhile does nothing, and the button works again at the end, also after
+   * a failure.
+   *
+   * The server's refusal comes as an answer and a lost connection as an error.
+   * Both are noted and shown, because the person can do little else here.
+   */
   async function signOut() {
     if (signingOut) return;
     setSigningOut(true);
     try {
-      await getAuthClient().signOut();
+      const result = await getAuthClient().signOut();
+      if (result?.error) throw Object.assign(new Error("sign-out was refused"), { status: result.error.status });
       await session.refetch();
+    } catch (error) {
+      noteErrorKind("auth", "could not sign out", error);
+      toastError(t("settings.mobile.index.signOutFailed"), t("chat.errors.tryAgain"));
     } finally {
       setSigningOut(false);
     }
@@ -47,7 +74,7 @@ export function RequiredTwoFactorNotice({ onCheckAgain }: { onCheckAgain: () => 
           disabled={!serverUrl}
           onPress={() => {
             if (serverUrl) {
-              Linking.openURL(`${serverUrl.replace(/\/$/, "")}/settings/account`).catch(() => {});
+              Linking.openURL(`${serverUrl.replace(/\/$/, "")}/settings/account`).catch(noteLinkFailed("two-factor setup"));
             }
           }}
           style={({ pressed }) => [

@@ -28,6 +28,7 @@ import { useTheme } from "@/lib/theme";
 import { getServerUrl } from "@/lib/server-url";
 import { toastError } from "@/lib/toast";
 import { SelectionSheet } from "@/components/ui/SelectionSheet";
+import { noteErrorKind, noteLinkFailed } from "@/lib/noteFailures";
 
 export function SettingsPage({
   title,
@@ -547,6 +548,17 @@ export function useUnsavedChanges(dirty: boolean) {
   });
 }
 
+/**
+ * Runs what a button of the settings does, and holds its state for the screen:
+ * whether it is running, and why it failed.
+ *
+ * A second tap while it runs does nothing. `running` is a ref for that, as two
+ * quick taps can come before React has drawn the first. A failure is noted and
+ * its message is kept until the next run.
+ *
+ * @returns `busy`, `error` (empty when there is none), and `run`, whose promise
+ *   ends when the action has, and never fails.
+ */
 export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -559,6 +571,7 @@ export function useAction() {
     try {
       await action();
     } catch (cause) {
+      noteErrorKind("settings", "a settings action failed", cause);
       setError(
         cause instanceof Error
           ? cause.message
@@ -590,12 +603,21 @@ export function WebRow({
     />
   );
 }
+
+/**
+ * Opens a page of the server's settings in the browser, for what the phone app
+ * can't do itself. Without a server it does nothing. A failure is noted without
+ * the address and shown.
+ *
+ * @param path - The page, from the slash after the server's address on.
+ */
 export async function openSettingsOnWeb(path: string) {
   const server = getServerUrl();
   if (!server) return;
   try {
     await Linking.openURL(`${server.replace(/\/$/, "")}${path}`);
   } catch (error) {
+    noteLinkFailed("settings")(error);
     toastError(i18n.t("settings.mobile.errors.openBrowserFailed"), error);
   }
 }

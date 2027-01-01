@@ -26,6 +26,7 @@ import { ContextMenu } from "@base-ui/react/context-menu";
 import { readText, writeText } from "clipboard-polyfill";
 import { useTranslation } from "react-i18next";
 import { i18n } from "@overtchat/shared/i18n";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { UpdateActionTooltip } from "@/components/UpdateActionTooltip";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
@@ -50,6 +51,11 @@ const menuClass =
   "z-50 min-w-48 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg outline-none";
 const itemClass =
   "flex cursor-default items-center gap-2 rounded-md px-2.5 py-2 text-xs outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-40 [&_svg]:size-3.5";
+/**
+ * Where the connection stands. `disconnected` is a break that isn't retried
+ * right now, `unavailable` a refusal that trying again wouldn't change, and
+ * `exited` means that the shell itself ended, with its code or signal if known.
+ */
 type TerminalStatus =
   | { kind: "connecting" }
   | { kind: "reconnecting" }
@@ -58,6 +64,62 @@ type TerminalStatus =
   | { kind: "unavailable" }
   | { kind: "exited"; reason: string | number | null };
 
+/**
+ * A terminal in the workspace's folder on the agent's computer, with copying,
+ * pasting, searching, and sending a selection to the chat.
+ *
+ * @remarks
+ * **The shell lives on the other computer** and goes on without this page. The
+ * pane is only a view, so it can lose its connection and come back: the server
+ * first sends a snapshot of the screen, and after that numbered pieces of
+ * output.
+ *
+ * **Connecting:** a POST asks for a ticket with the terminal's current size,
+ * and then a WebSocket opens with that ticket as a second protocol name,
+ * because a browser can't add headers to a WebSocket. A connection that breaks
+ * is retried after a quarter of a second, doubling up to five seconds, and a
+ * snapshot that arrives sets this back. There is no retry after a refusal (a
+ * status below 500) or when access has expired (close code 1008).
+ *
+ * **Staying correct:** each piece of output has a revision one higher than the
+ * last. A gap, or a message that can't be read, closes the connection, because
+ * the next connection brings a complete snapshot, while carrying on would show
+ * a wrong screen. Output that arrives while a snapshot is being drawn waits and
+ * is written after it. Input during that time is dropped, since the terminal
+ * answers questions found in the old output as if the person had typed them.
+ * What the person really types in that moment is lost too.
+ *
+ * **Limits:** output that isn't drawn yet, and input that isn't sent yet, may
+ * only grow to a fixed size. Beyond it the connection is closed instead of
+ * filling the memory. Long input is cut into pieces, never between the two
+ * halves of one character.
+ *
+ * **Size:** several views can show one shell, but it has one size. The view
+ * that connected, was shown, clicked or focused last sets it.
+ *
+ * **Starting again and stopping** are commands to the server, which owns the
+ * shell. Restarting is offered while the terminal is connected and after the
+ * shell has ended, stopping only while it's connected.
+ *
+ * The terminal is an object React doesn't draw. One effect builds it for each
+ * session and removes it; the refs hand out what the buttons need from it, and
+ * let the pane be hidden without rebuilding it.
+ *
+ * **Showing the pane again** sets the size, takes the focus, and connects again
+ * if the connection is gone, even after a refusal or when access had expired.
+ * Other effects focus the search field, repeat the search when the text, the
+ * case choice or the connection changes, and take the "copied" mark away after
+ * 1.5 seconds.
+ *
+ * @param props.sessionId - The session whose terminal this is.
+ * @param props.active - Whether the pane is visible. While it's hidden its size
+ *   is zero and must not be passed on.
+ * @param props.hostLabel - The other computer's name.
+ * @param props.workspacePath - The folder the shell started in.
+ * @param props.expanded - Whether the pane covers the messages.
+ * @param props.onAddToChat - Gets the selected text. Left out when the composer
+ *   can't take any.
+ */
 export function AgentTerminalPane({
   sessionId,
   active,
@@ -210,9 +272,13 @@ export function AgentTerminalPane({
         offset = end;
       }
     });
+    // Clicking or focusing this view makes the shell take its size.
     const claim = () => fitTerminal(true);
     container.addEventListener("pointerdown", claim);
     container.addEventListener("focusin", claim);
+    // Ctrl+Shift+F searches and Ctrl+Shift+C copies the selection; on a Mac it
+    // is Cmd+F and Cmd+C. Without a selection, copying is left to the shell,
+    // like every other key.
     terminal.attachCustomKeyEventHandler((event) => {
       const mac = /Mac|iPhone|iPad/.test(navigator.platform);
       if (event.type === "keydown" && !event.altKey) {
@@ -230,9 +296,10 @@ export function AgentTerminalPane({
           terminal.hasSelection()
         ) {
           event.preventDefault();
-          void writeText(terminal.getSelection()).catch(() =>
-            toast.error(i18n.t("agents.terminal.copyFailed")),
-          );
+          void writeText(terminal.getSelection()).catch((error) => {
+            noteErrorKind("clipboard", "copying failed", error);
+            toast.error(i18n.t("agents.terminal.copyFailed"));
+          });
           return false;
         }
       }
@@ -308,7 +375,8 @@ export function AgentTerminalPane({
           let message: unknown;
           try {
             message = JSON.parse(event.data as string);
-          } catch {
+          } catch (error) {
+            noteErrorKind("agents", "a terminal message could not be read", error);
             connection.close();
             return;
           }
@@ -316,6 +384,7 @@ export function AgentTerminalPane({
             connection.close();
             return;
           }
+          // The server's reason is shown, and from here on input is sent.
           if (message.type === "error") {
             setError(message.message);
             ready = true;
@@ -406,6 +475,7 @@ export function AgentTerminalPane({
         };
       } catch (cause) {
         if (disposed) return;
+        noteErrorKind("agents", "connecting to a terminal failed", cause);
         setError(cause instanceof Error ? cause.message : String(cause));
         if (
           !(cause instanceof Error && "retry" in cause && cause.retry === false)
@@ -518,16 +588,28 @@ export function AgentTerminalPane({
       searchInputRef.current?.select();
     });
   }
+  /**
+   * Copies the selected text and shows a check mark. Without a selection
+   * nothing happens; a refusal by the browser is noted and shown.
+   */
   async function copy() {
     const selection = terminalRef.current?.getSelection();
     if (!selection) return;
     try {
       await writeText(selection);
       setCopied(true);
-    } catch {
+    } catch (error) {
+      noteErrorKind("clipboard", "copying failed", error);
       toast.error(t("agents.terminal.copyFailed"));
     }
   }
+  /**
+   * Pastes the clipboard into the shell.
+   *
+   * Reading the clipboard can wait for the person's permission. By then the
+   * session may have changed, so the text goes only to the terminal that was
+   * asked, never to its successor. A refusal is noted and shown.
+   */
   async function paste() {
     const terminal = terminalRef.current;
     try {
@@ -536,7 +618,8 @@ export function AgentTerminalPane({
         terminal.paste(text);
         terminal.focus();
       }
-    } catch {
+    } catch (error) {
+      noteErrorKind("clipboard", "pasting failed", error);
       toast.error(t("agents.terminal.pasteUnavailable"));
     }
   }

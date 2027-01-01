@@ -15,6 +15,7 @@ import {
   type ChatReplyTransport,
 } from "@overtchat/shared";
 import type { UIMessage } from "ai";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { apiUrl } from "@/lib/api-url";
 
 /** A break shorter than this is not worth telling the person about. */
@@ -29,6 +30,43 @@ const busy = (status: string) =>
  * over the saved message of one that ended out of sight, and gives the queue
  * and the Stop button their say over it. Reading the reply, and reading it
  * again when the connection breaks, is the transport's job.
+ *
+ * What it keeps:
+ * - `latest`: the newest values and callbacks, so that the listeners below
+ *   don't have to be set up again with every render;
+ * - `generation`: the coordinator behind the queue and the Stop button, one for
+ *   each chat;
+ * - `ended`: how a reply ended, until the chat has finished reading it;
+ * - `asking`: the one question to the server that may be open at a time.
+ *
+ * How it works, in the order of the effects:
+ * 1. After each render the coordinator learns the chat's status. This comes
+ *    first, because everything else relies on it.
+ * 2. The coordinator is connected to the server for asking and stopping.
+ * 3. When a reply has ended, its saved message replaces what was read of it. If
+ *    another one is running by then, that one is joined.
+ * 4. When the chat is opened, the tab comes back into view or the network
+ *    returns, it asks whether a reply is running.
+ * 5. A broken connection is shown only after `RECONNECTING_NOTICE_MS`.
+ *
+ * A question or a reading that fails is noted in the log with the chat's id and
+ * otherwise ignored: nobody asked for it, and the next occasion tries again.
+ *
+ * @param chatId - The chat on the screen.
+ * @param transport - Reads the replies of this chat.
+ * @param status - The status that the AI SDK's chat reports.
+ * @param temporary - A temporary chat has nothing on the server to join.
+ * @param enabled - Whether to look for running replies on its own: at the
+ *   start, when the tab comes back, and when the network returns.
+ * @param resumeOnMount - Whether to look for a running reply at once.
+ * @param stopLocalStream - Ends reading without stopping the reply.
+ * @param resumeStream - Starts reading the reply with the given stream id.
+ * @param clearError - Removes the chat's error.
+ * @param setMessages - Changes the messages on the screen.
+ * @param onSettled - Called after a reply has ended and its message is in
+ *   place.
+ * @returns The coordinator, whether to show that the connection is being
+ *   restored, and a function for the person to look again after an error.
  */
 export function useChatGeneration({
   chatId,
@@ -146,7 +184,10 @@ export function useChatGeneration({
       asking.current = attempt;
       void transport
         .find(chatId, attempt.signal)
-        .catch(() => null)
+        .catch((error) => {
+          noteErrorKind("chat", "looking for a running reply failed", error, { chatId });
+          return null;
+        })
         .then((state) => {
           if (asking.current !== attempt) return;
           asking.current = null;
@@ -154,7 +195,7 @@ export function useChatGeneration({
           if (state.active && state.streamId) {
             void latest.current
               .resumeStream({ body: { streamId: state.streamId } })
-              .catch(() => undefined);
+              .catch((error) => noteErrorKind("chat", "reading a running reply failed", error, { chatId }));
             return;
           }
           ended.current = state;

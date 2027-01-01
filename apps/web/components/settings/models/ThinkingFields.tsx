@@ -8,6 +8,7 @@ import type {
   ModelReasoningControls,
   ModelReasoningLevel,
 } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -116,6 +117,29 @@ export function ThinkingFields({
   );
 }
 
+/**
+ * The fields for a model's own thinking levels: ready-made sets, what each
+ * level adds to the request, the default level, and a check with the server.
+ *
+ * @remarks
+ * The levels are edited as JSON, because every server wants something different
+ * for them. The text is kept here and the parent gets the parsed value, so that
+ * the text can be wrong while someone types. The parent then hears that it's
+ * invalid, and still has the last correct value.
+ *
+ * The text is read from `value` only once. To replace it as a whole, for
+ * example with a ready-made set, the parent gives this component a new key.
+ *
+ * If the check finds that exactly one level does the same as no level at all, a
+ * button offers it as the default.
+ *
+ * @param props.value - The levels as last understood.
+ * @param props.onInvalidChange - Says whether the text is wrong, so that the
+ *   form can refuse to save.
+ * @param props.onReplace - Replaces the text as well as the value.
+ * @param props.checkTarget - The connection for the check; without it there is
+ *   none.
+ */
 function CustomThinkingFields({
   value,
   onChange,
@@ -144,6 +168,11 @@ function CustomThinkingFields({
   const jsonError = typeof parsedRequests === "string" ? parsedRequests : null;
   const issue = jsonError ?? reasoningOverrideIssue(value, t);
 
+  /**
+   * Takes a change of the JSON text. The last check no longer fits and goes
+   * away. If the default level is gone from the new text, it's no longer the
+   * default.
+   */
   function editRequests(next: string) {
     setText(next);
     setCheck(null);
@@ -161,6 +190,11 @@ function CustomThinkingFields({
     });
   }
 
+  /**
+   * Asks the server what each level changes in the prompt, without making it
+   * write an answer. A failure is noted and shown; the levels can still be
+   * saved.
+   */
   async function runCheck() {
     if (!checkTarget) return;
     setChecking(true);
@@ -173,6 +207,7 @@ function CustomThinkingFields({
         }),
       });
     } catch (error) {
+      noteErrorKind("models", "checking the thinking levels failed", error);
       setCheck({
         error: error instanceof Error ? error.message : String(error),
       });

@@ -13,6 +13,7 @@ import { useFormatLocale } from "@/components/I18nProvider";
 import { toolDetails, type ToolSection } from "@/lib/agents/tool-details";
 import { useTheme } from "@/lib/theme";
 import { toastError } from "@/lib/toast";
+import { noteErrorKind } from "@/lib/noteFailures";
 import { AgentButton, AgentText } from "./AgentPrimitives";
 import { AgentWorkingIndicator } from "./AgentWorkingIndicator";
 
@@ -194,6 +195,21 @@ export function AgentDetailSections({ sections }: { sections: ToolSection[] }) {
   );
 }
 
+/**
+ * One part of what a tool did, such as its command, its output or its changes.
+ * Plain text is shown with its label. Code and changes get a frame, a copy
+ * button and, for changes, the usual colors for added and removed lines.
+ *
+ * Output can be very long and can still be growing, so only the first 80 lines
+ * are drawn, and "Show more" adds 160 each time. The number of characters is
+ * limited too, to 250 for each line allowed, because one single line can be
+ * just as long. Copying always takes everything.
+ *
+ * The copy button says for 1.2 seconds that it worked. A failure is noted
+ * without the text and shown.
+ *
+ * @param section - The label, the text and its kind.
+ */
 function DetailSection({ section }: { section: ToolSection }) {
   const { t } = useTranslation();
   const locale = useFormatLocale();
@@ -301,9 +317,10 @@ function DetailSection({ section }: { section: ToolSection }) {
                 clearTimeout(timer.current);
                 timer.current = setTimeout(() => setCopied(false), 1200);
               })
-              .catch((cause) =>
-                toastError(t("agents.mobile.messages.copyFailed"), cause),
-              );
+              .catch((cause) => {
+                noteErrorKind("agents", "could not copy tool details", cause);
+                toastError(t("agents.mobile.messages.copyFailed"), cause);
+              });
           }}
           style={{
             width: 44,

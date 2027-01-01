@@ -21,6 +21,7 @@ import {
   useSharePreview,
 } from "@/lib/queries/shares";
 import { useSpeech } from "@/lib/useSpeech";
+import { noteErrorKind, noteLinkFailed } from "@/lib/noteFailures";
 import { MessageBubble } from "./MessageBubble";
 
 const noop = () => {};
@@ -47,6 +48,21 @@ export function ShareChatModal({
   );
 }
 
+/**
+ * Makes, changes and removes the public link of a chat, and shows beforehand
+ * what others will see.
+ *
+ * The link shows a copy of the chat from the moment it was made. That is why
+ * there is a button to update it, and a preview of what an update would show.
+ * Making the link waits until the preview has loaded, so nobody publishes
+ * something that can't be shown.
+ *
+ * `nativeError` holds what the phone itself refused, apart from the server's
+ * errors, which come with the queries.
+ *
+ * @param chatId - The chat.
+ * @param onClose - Closes the view.
+ */
 function ShareChatContent({
   chatId,
   onClose,
@@ -91,8 +107,22 @@ function ShareChatContent({
     try {
       await Share.share({ message: url, url });
       setNativeError("");
-    } catch {
+    } catch (error) {
+      noteErrorKind("chat", "could not open the share sheet", error);
       setNativeError(t("chat.mobile.share.openShareFailed"));
+    }
+  }
+
+  /**
+   * Opens the shared chat in the browser, as others see it. A failure is noted
+   * without the address, because whoever has it can read the chat, and shown.
+   */
+  async function openShared() {
+    try {
+      await Linking.openURL(url);
+    } catch (error) {
+      noteLinkFailed("shared chat")(error);
+      setNativeError(t("chat.mobile.share.openSharedFailed"));
     }
   }
 
@@ -116,11 +146,7 @@ function ShareChatContent({
           </Text>
           <View style={styles.actions}>
             {button(t("chat.mobile.share.shareLink"), () => void shareLink())}
-            {button(t("chat.share.viewShared"), () => {
-              void Linking.openURL(url).catch(() =>
-                setNativeError(t("chat.mobile.share.openSharedFailed")),
-              );
-            })}
+            {button(t("chat.share.viewShared"), () => void openShared())}
           </View>
         </>
       )}

@@ -17,12 +17,57 @@ import {
   type OpenUIFormState,
   type OpenUIToolPart,
 } from "@overtchat/shared";
+import { note } from "@overtchat/shared/diagnostics";
 import { useServerUrl } from "@/lib/server-url";
 import { useTheme } from "@/lib/theme";
+import { noteErrorKind, noteLinkFailed } from "@/lib/noteFailures";
+import { toastError } from "@/lib/toast";
 import { MarkdownBody } from "./MarkdownBody";
 
 const MAX_CARD_HEIGHT = 4000;
 
+/**
+ * The longest message taken from a card, in characters. A card is written by a
+ * model, so what it sends is limited. Only a very full form gets here.
+ */
+const MAX_CARD_MESSAGE = 70_000;
+
+/**
+ * A card that a model made: a small page drawn by the server's own viewer
+ * inside a web view.
+ *
+ * What happens, in order:
+ *
+ * 1. The viewer's page is loaded from the server. It reports "ready", and only
+ *    then gets the card. Each change of the card is sent again.
+ * 2. The card reports its height, and the view takes it. A card higher than the
+ *    limit gets part of the screen and scrolls inside.
+ * 3. A button in the card sends an action. It is passed on only if the card is
+ *    finished and the action names this very card.
+ *
+ * The page is the server's, but what it draws was written by a model, so it is
+ * shut in: no cookies, no files, and no address but the viewer's own. A link
+ * opens outside the app, and only to the web, a mail address or a phone number.
+ *
+ * The card is replaced by its readable text in two kinds of cases. Either there
+ * is no usable card: making it failed or was broken off, or no server is
+ * chosen. Or the viewer fails: the server can't be reached, answers with an
+ * error, or isn't ready within 15 seconds, or the system ends the view. The
+ * viewer's failures are noted, apart from the 15 seconds, with their code and
+ * never with the card's content. A message that isn't JSON, or whose handling
+ * fails, is noted and otherwise ignored. One longer than `MAX_CARD_MESSAGE` is
+ * noted by its size, and the person sees a general error, because a button they
+ * pressed did nothing. One of an unknown kind is dropped without a note.
+ *
+ * An older card shows its text and a button, because each live one is a whole
+ * web view. Once opened, it stays live until its row leaves the list.
+ *
+ * @param messageId - The message the card belongs to.
+ * @param part - The tool call with the card.
+ * @param streaming - Whether the reply is still being written.
+ * @param initialState - What was filled in before, to show it again.
+ * @param onAction - Gets the card's actions. Without it, the card can't act.
+ */
 export function OpenUICard({
   messageId,
   part,
@@ -146,11 +191,25 @@ export function OpenUICard({
         javaScriptCanOpenWindowsAutomatically={false}
         setSupportMultipleWindows
         onShouldStartLoadWithRequest={(request) => request.url === uri}
-        onError={() => setFailed(true)}
-        onHttpError={() => setFailed(true)}
-        onContentProcessDidTerminate={() => setFailed(true)}
+        onError={(event) => {
+          note("chat", "a card could not load", { code: event.nativeEvent.code });
+          setFailed(true);
+        }}
+        onHttpError={(event) => {
+          note("chat", "a card was refused", { status: event.nativeEvent.statusCode });
+          setFailed(true);
+        }}
+        onContentProcessDidTerminate={() => {
+          note("chat", "a card was ended by the system");
+          setFailed(true);
+        }}
         onMessage={(event) => {
-          if (event.nativeEvent.data.length > 70_000) return;
+          const size = event.nativeEvent.data.length;
+          if (size > MAX_CARD_MESSAGE) {
+            note("chat", "a message from a card was too long", { size });
+            toastError(t("common.errors.generic"));
+            return;
+          }
           try {
             const data = JSON.parse(event.nativeEvent.data);
             if (data.type === "ready") setReady(true);
@@ -177,9 +236,10 @@ export function OpenUICard({
             ) {
               const url = new URL(data.url);
               if (["http:", "https:", "mailto:", "tel:"].includes(url.protocol))
-                void Linking.openURL(url.href).catch(() => {});
+                void Linking.openURL(url.href).catch(noteLinkFailed("card"));
             }
-          } catch {
+          } catch (error) {
+            noteErrorKind("chat", "could not handle a message from a card", error);
             /* Ignore malformed bridge messages. */
           }
         }}

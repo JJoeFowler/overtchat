@@ -6,6 +6,7 @@ import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import type { ModelCapabilities } from "@overtchat/shared";
 import { ArrowLeft } from "lucide-react";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -71,6 +72,58 @@ type ModelEditorDraft = Omit<ModelConfigInput, "pricing"> & {
   pricing: ModelPricingDraft | null;
 };
 
+/**
+ * The form that adds a model, adds several at once, copies one or edits one.
+ *
+ * @remarks
+ * **Starting values** are read once, when the form opens. So the list of models
+ * has to be loaded before; a later refetch doesn't overwrite what was typed. A
+ * copy leaves its name empty, so that it gets the model's own name.
+ *
+ * **What the provider says** about a model is kept apart from the draft, and
+ * has three states. `undefined` means that nobody asked, so the saved value
+ * counts. `null` means that the provider was asked and doesn't say. Anything
+ * else is the answer. Mixing up the first two would delete saved values when an
+ * unchanged form is saved.
+ *
+ * **What a change clears.** Numbers of one model must not stay behind for
+ * another, so these handlers empty what no longer fits:
+ * - Another provider, format, address or model clears the model's own context
+ *   window, what was found out about it (context window and abilities), the
+ *   thinking override and the prices.
+ * - Another provider also clears the headers and the options for pictures. A
+ *   chat model's extra options stay. `ConnectionFields` sets the format and the
+ *   address, and empties the key and the model.
+ * - A new API key clears nothing in the draft. But `ConnectionFields` then
+ *   reports that nothing is known, so what had been found out is saved as empty
+ *   unless the models are fetched again.
+ * - A corrected address (`onEndpointCorrected`) clears nothing, because it's
+ *   still the same server.
+ * - Another type of model, chat or picture, clears the extra options, the
+ *   prices and the thinking override, and gives a custom provider the format
+ *   for that type. A provider that can't make pictures is replaced by OpenAI,
+ *   with an empty key and model.
+ *
+ * For a new model, what is found out about tool calling also sets the switch
+ * for it. A copy keeps its own switch as long as it still points at the model
+ * it was copied from.
+ *
+ * **Several models** share the connection, the headers, whose key is used, the
+ * system prompt, the app's instructions and the extra options. What describes
+ * one model, such as its prices, isn't shown and comes from the provider for
+ * each.
+ *
+ * **The advanced part** is open for a new model, because its system prompt is
+ * filled in and should be seen. For an existing one it's open only if it holds
+ * something of its own.
+ *
+ * API keys that were used before for the same address are offered for a new
+ * model. The headers and the extra options are kept as text or rows until
+ * saving, because half-typed ones aren't valid.
+ *
+ * @param props.modelId - The model to edit; left out for a new one.
+ * @param props.duplicateOf - The model that a new one starts as a copy of.
+ */
 export function ModelEditor({ modelId, duplicateOf }: ModelEditorProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -305,6 +358,18 @@ export function ModelEditor({ modelId, duplicateOf }: ModelEditorProps) {
     providerOptionsError,
   ]);
 
+  /**
+   * Checks the form, saves the model or models, and returns to the list.
+   *
+   * The checks stop at the first problem and show it. Several models are all
+   * checked before the first is saved, and are saved in one request. When one
+   * is saved, what the provider said is used if it was asked, and otherwise
+   * what was saved before. For a picture model, the values that mean nothing
+   * there are cleared.
+   *
+   * A failure is noted without the settings, since they include the key, and
+   * shown in the form, which keeps everything.
+   */
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setSaveError("");
@@ -379,6 +444,7 @@ export function ModelEditor({ modelId, duplicateOf }: ModelEditorProps) {
         });
         void navigate({ to: "/settings/models" });
       } catch (err) {
+        noteErrorKind("models", "saving several models failed", err, { count: inputs.length });
         setSaveError(getErrorMessage(err, t("models.toast.saveFailed")));
       }
       return;
@@ -443,6 +509,7 @@ export function ModelEditor({ modelId, duplicateOf }: ModelEditorProps) {
       }
       void navigate({ to: "/settings/models" });
     } catch (err) {
+      noteErrorKind("models", "saving a model failed", err);
       setSaveError(getErrorMessage(err, t("models.toast.saveFailed")));
     }
   }

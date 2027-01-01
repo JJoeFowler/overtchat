@@ -1,3 +1,4 @@
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import {
   agentForkTitle,
   buildAgentForkContext,
@@ -37,6 +38,7 @@ import {
   omitTranscriptImageData,
   reconcileSubmittedUserMessages,
 } from "@overtchat/agent-bridge";
+import { note, wantsFullErrors } from "@overtchat/shared/diagnostics";
 import { agentProviderAdapter } from "@overtchat/agent-runtime/providers/registry";
 import type {
   AgentProviderAdapter,
@@ -418,6 +420,8 @@ export class AgentSessionRuntime {
           .then(() => {
             if (this.status === "idle") return this.drainQueuedMessage();
           })
+          // Only saving the queue can fail here, and `publishQueueUpdate` notes
+          // that. The messages stay in the queue for the next idle moment.
           .catch(() => {});
       });
     }
@@ -484,6 +488,7 @@ export class AgentSessionRuntime {
       }
       this.acknowledgeQueuedMessages(userMessages);
       if (event.type === "process_exit") {
+        if (!this.stopped) this.noteTrouble(event);
         this.stopped = true;
         this.usagePoller?.stop();
         this.turnGeneration += 1;
@@ -1159,6 +1164,8 @@ export class AgentSessionRuntime {
       const [state, stats, commands] =
         await Promise.all([
           this.client.getState(),
+          // Not noted: this runs again and again, and the last known values are
+          // still shown. An agent that is gone fails in `getState` too.
           this.client.getSessionStats().catch(() => this.stats),
           this.client.getCommands().catch(() => this.commands),
         ]);
@@ -1249,6 +1256,8 @@ export class AgentSessionRuntime {
     try {
       identity = this.adapter.sessionIdentity(state);
     } catch {
+      // Not noted: this state names no session, so nothing says that it moved.
+      // The next one is looked at again.
       return;
     }
     if (identity.providerSessionId === this.providerSessionId) return;
@@ -1326,6 +1335,8 @@ export class AgentSessionRuntime {
       }
       // Stopping the process would cancel background work still running.
       if (this.state.hasPendingAsyncWork === true) {
+        // Not noted: an agent that doesn't answer is asked again next time, and
+        // one that has ended is noted elsewhere.
         void this.refreshState().catch(() => {}).finally(() => {
           if (!this.stopped) this.scheduleIdleStop();
         });
@@ -1999,6 +2010,9 @@ export class AgentSessionRuntime {
         // Commit the at-most-once boundary before asking the provider to act.
         await this.updateQueuedMessageStatus(message.id, "sending");
       } catch {
+        // `publishQueueUpdate` has noted that the queue can't be saved. The
+        // message waits again, for the next idle moment. Sending it all the same
+        // could send it twice after a restart, which wouldn't know of this try.
         return;
       }
       let providerInvoked = false;
@@ -2011,14 +2025,20 @@ export class AgentSessionRuntime {
             providerInvoked = true;
           },
         );
-      } catch {
-        await this.updateQueuedMessageStatus(
-          message.id,
-          providerInvoked ? "uncertain" : "pending",
-          false,
-        ).catch(() => {});
+      } catch (error) {
+        // The person isn't waiting for this one, so the log says what became of
+        // it. "uncertain" means that the agent may have got it.
+        const status = providerInvoked ? "uncertain" : "pending";
+        noteErrorKind("agents", "a queued message could not be sent", error, {
+          provider: this.provider, sessionId: this.dbSessionId, status,
+        });
+        // If this can't be saved, "sending" stays stored, which a restart turns
+        // into "uncertain". So it is never sent twice by itself.
+        await this.updateQueuedMessageStatus(message.id, status, false).catch(() => {});
         return;
       }
+      // The same goes for a sent message that can't be removed from the store.
+      // Here it is gone in any case. `publishQueueUpdate` notes the failure.
       await this.deleteQueuedMessage(message.id).catch(() => {});
     })();
     const settled = operation.finally(() => {
@@ -2090,6 +2110,8 @@ export class AgentSessionRuntime {
       }
     }
     for (const id of acknowledged) {
+      // Noted by `publishQueueUpdate`. If it stays stored, a restart finds it in
+      // the agent's own history and removes it then.
       void this.deleteQueuedMessage(id).catch(() => {});
     }
   }
@@ -2181,6 +2203,22 @@ export class AgentSessionRuntime {
     this.publish({ type: "snapshot", data: this.snapshot(), rows: "unchanged" });
   }
 
+  /**
+   * Notes that the coding agent refused something or that its program ended by
+   * itself. All providers report both as events, and so does this class, which
+   * makes this the one place that sees every failure. The error's words can name
+   * files or repeat a prompt, so they are only kept when full errors are wanted.
+   */
+  private noteTrouble(event: AgentRuntimeEvent): void {
+    note("agents", event.type === "process_exit" ? "the coding agent ended by itself" : "the coding agent reported an error", {
+      provider: this.provider,
+      sessionId: this.dbSessionId,
+      ...(typeof event.command === "string" ? { command: event.command } : {}),
+      ...(typeof event.code === "string" || typeof event.code === "number" ? { code: event.code } : {}),
+      ...(wantsFullErrors() && typeof event.error === "string" ? { error: event.error } : {}),
+    });
+  }
+
   private publish(
     envelope:
       | Omit<
@@ -2192,6 +2230,7 @@ export class AgentSessionRuntime {
           "epoch" | "sequence"
         >,
   ): void {
+    if (envelope.type === "runtime_event" && envelope.data.type === "rpc_error") this.noteTrouble(envelope.data);
     const sequenced = {
       ...envelope,
       epoch: this.epoch,

@@ -13,6 +13,9 @@ import {
   parseAuthorizationResponse,
   refreshAccessToken,
 } from "./oauth";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const client = { clientId: "client-1", clientSecret: "secret-1" };
 
@@ -170,6 +173,9 @@ describe("token requests", () => {
     await expect(refreshAccessToken(client, "refresh")).rejects.toBeInstanceOf(
       IntegrationError,
     );
+    // A server without a way to the internet can only be recognized by this
+    // note.
+    expectNote(notes, "integrations", "reaching Google to sign in failed", { error: "Error" });
   });
 });
 

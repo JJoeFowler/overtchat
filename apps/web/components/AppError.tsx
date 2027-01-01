@@ -1,13 +1,30 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { AuthFrame } from "@/components/auth/AuthFrame";
 import { Button } from "@/components/ui/button";
 import { getApiOrigin } from "@/lib/api-url";
 import { desktopBridge } from "@/lib/desktop";
 
-/** Recovery must remain available even when route guards never render the UI. */
+/**
+ * The page shown when the app itself could not be shown, such as when a route's
+ * guard or its rendering failed.
+ *
+ * @remarks
+ * Recovery must remain available even when route guards never render the UI, so
+ * this page needs nothing from the rest of the app. "Try again" reloads the
+ * whole page, and the desktop app also offers another server, in case the
+ * address is what's wrong. The desktop app names the server's address. The
+ * error's message is on the page only behind "details".
+ *
+ * The error is noted once for each error, in an effect rather than while
+ * rendering, because React may render the same error several times.
+ *
+ * @param props.error - Whatever was thrown. Anything that isn't an `Error`
+ *   still shows the page, only without the details.
+ */
 export function AppError({ error }: { error: unknown }) {
   const { t } = useTranslation();
   const bridge = desktopBridge();
@@ -15,12 +32,20 @@ export function AppError({ error }: { error: unknown }) {
   const [changing, setChanging] = useState(false);
   const [changeError, setChangeError] = useState("");
 
+  useEffect(() => noteErrorKind("page", "the app could not be shown", error), [error]);
+
+  /**
+   * Asks the desktop app to choose another server. The button is off while it
+   * runs. A failure is noted and shown under the buttons, and the button works
+   * again afterwards.
+   */
   async function changeServer() {
     setChanging(true);
     setChangeError("");
     try {
       await bridge?.changeServer();
-    } catch {
+    } catch (error) {
+      noteErrorKind("desktop", "changing the server failed", error);
       setChangeError(t("app.error.changeServerError"));
     } finally {
       setChanging(false);

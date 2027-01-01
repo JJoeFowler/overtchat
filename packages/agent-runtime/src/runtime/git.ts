@@ -249,6 +249,7 @@ async function countAddedLines(repositoryRoot, relativePaths) {
       }
       additions += lines;
     } catch {
+      // Not noted: this runs on the other machine, and a file can go meanwhile.
       complete = false;
     }
   }

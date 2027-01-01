@@ -11,8 +11,23 @@ import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { getApiBase, getAuthCookie } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import { toastError, toastSuccess } from "@/lib/toast";
+import { noteErrorKind } from "@/lib/noteFailures";
 import { AttachmentChip } from "./AttachmentChip";
 
+/**
+ * The pictures that a model made or changed in one tool call, with their state,
+ * model and size. The quality is added only when the answer doesn't tell the
+ * provider's own size (`providerSize`). Each picture can be saved, and used as
+ * the start of a new one.
+ *
+ * A call that never finished says "stopped" once no reply is being written,
+ * since no result will follow.
+ *
+ * @param part - The tool call, in whatever state it is.
+ * @param streaming - Whether the reply is still being written.
+ * @param onReference - Attaches a picture to the next message. Missing where
+ *   nothing can be sent, and then the button is too.
+ */
 export function GeneratedImageCard({
   part,
   streaming,
@@ -30,6 +45,19 @@ export function GeneratedImageCard({
   const images = Array.isArray(part.output?.images)
     ? part.output.images.filter(isGeneratedImage)
     : [];
+  /**
+   * Saves a picture into a folder the person picks. The folder is asked for
+   * first. The picture is then loaded into the app's own temporary folder and
+   * copied from there.
+   *
+   * Once the picture is loaded, the temporary file is removed at the end, also
+   * if the copying failed. If the removing fails, it is noted but not shown, as
+   * the person's picture is safe. Closing the folder picker is passed over; it
+   * comes as an error with "cancel" in its text. Every other failure is noted
+   * and shown.
+   *
+   * @param image - The picture, as the tool's result names it.
+   */
   async function save(image: GeneratedImage) {
     setSaving(true);
     let downloaded: File | undefined;
@@ -50,12 +78,15 @@ export function GeneratedImageCard({
       );
       toastSuccess(t("chat.mobile.image.saved"));
     } catch (error) {
-      if (!(error instanceof Error && /cancel/i.test(error.message)))
+      if (!(error instanceof Error && /cancel/i.test(error.message))) {
+        noteErrorKind("files", "could not save a picture", error);
         toastError(t("chat.mobile.image.saveFailed"), error);
+      }
     } finally {
       try {
         downloaded?.delete();
-      } catch {
+      } catch (error) {
+        noteErrorKind("files", "could not remove a temporary picture", error);
         /* Cache cleanup is best effort. */
       }
       setSaving(false);

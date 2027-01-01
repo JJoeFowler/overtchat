@@ -15,10 +15,12 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { PingResponse } from "@overtchat/shared";
 import { parseMobileServerUrl } from "@overtchat/shared/mobile-connection";
+import { note } from "@overtchat/shared/diagnostics";
 import { ServerQrScanner } from "@/components/ServerQrScanner";
 import { resetAuthClient } from "@/lib/auth/client";
 import { setServerUrl, useServerUrl } from "@/lib/server-url";
 import { useTheme } from "@/lib/theme";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 type Status = { kind: "idle" } | { kind: "loading" } | { kind: "error"; message: string };
 
@@ -29,6 +31,14 @@ function normalizeUrl(raw: string): string {
   return trimmed;
 }
 
+/**
+ * The screen that asks for the server's address, typed or read from a QR code.
+ *
+ * `pendingRequest` holds the one attempt that counts. When the screen closes it
+ * is emptied, and an answer that comes later belongs to no attempt and changes
+ * nothing. Going on to the sign-in waits for the saved address to have reached
+ * the rest of the app.
+ */
 export default function ServerScreen() {
   const { colors, radii, fonts } = useTheme();
   const { t } = useTranslation();
@@ -49,6 +59,19 @@ export default function ServerScreen() {
     if (redirectToLogin && serverUrl) router.replace("/login");
   }, [redirectToLogin, serverUrl]);
 
+  /**
+   * Asks the address whether it is an OvertChat server, and keeps it if so.
+   *
+   * The question goes without cookies, and has 15 seconds. Five things can go
+   * wrong, each with its own message: nothing was typed, it is no address, it
+   * answers with an error, it is some other server, or it can't be reached.
+   * "Some other server" needs an answer in JSON; a web page counts as not
+   * reached, because reading it as JSON fails. The last three are noted,
+   * without the address, so that a person who asks for help can be told which
+   * it was.
+   *
+   * @param input - The address, as typed or scanned.
+   */
   async function connect(input = url) {
     if (pendingRequest.current) return;
     if (!input.trim()) {
@@ -73,6 +96,7 @@ export default function ServerScreen() {
       if (pendingRequest.current !== controller) return;
       if (controller.signal.aborted) throw new Error("Connection timed out");
       if (!res.ok) {
+        note("server", "the address answered with an error", { status: res.status });
         setStatus({
           kind: "error",
           message: t("app.mobile.server.errors.httpStatus", { status: res.status }),
@@ -83,6 +107,7 @@ export default function ServerScreen() {
       if (pendingRequest.current !== controller) return;
       if (controller.signal.aborted) throw new Error("Connection timed out");
       if (!body?.ok || body.name !== "overtchat") {
+        note("server", "the address is not an OvertChat server");
         setStatus({ kind: "error", message: t("app.mobile.server.errors.notOvertChat") });
         return;
       }
@@ -93,8 +118,10 @@ export default function ServerScreen() {
       setServerUrl(target);
       setStatus({ kind: "idle" });
       setRedirectToLogin(true);
-    } catch {
+    } catch (error) {
       if (pendingRequest.current !== controller) return;
+      if (controller.signal.aborted) note("server", "the server did not answer in time");
+      else noteErrorKind("server", "could not reach the server", error);
       setStatus({
         kind: "error",
         message: t("app.mobile.server.errors.unreachable"),

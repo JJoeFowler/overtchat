@@ -1,5 +1,6 @@
 "use client";
 
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { ErrorNotice } from "@/components/ui/error-notice";
 import {
   useEffect,
@@ -707,6 +708,29 @@ function WorkspaceEntryRow({
   );
 }
 
+/**
+ * One file of the workspace: its path, and its content as a rendered preview,
+ * as source, or as the changes since the last commit.
+ *
+ * @remarks Only what is shown is fetched: the changes in the `diff` view and
+ *   the file otherwise, and nothing while the pane is hidden. While the agent
+ *   works, what is shown is fetched again every two seconds, because the agent
+ *   may be changing the file. A picture isn't, since it can be large; it has
+ *   the button for that.
+ *
+ * The parent holds which view is chosen. Preview and source differ only for
+ * kinds of file that can be drawn, such as Markdown. A deleted file has nothing
+ * but its changes, so it gets no button to leave them. Wrapping long lines is
+ * one choice for all files, kept in local storage. The buttons for changes,
+ * source and wrapping appear only where they have an effect.
+ *
+ * @param props.active - Whether the pane is visible.
+ * @param props.selection - The file, with the lines to mark, if any.
+ * @param props.view - `preview`, `source` or `diff`.
+ * @param props.onView - Called with the view the person chose.
+ * @param props.decoration - The file's Git state, for its color and letter.
+ * @param props.running - Whether the agent has a turn in progress.
+ */
 function WorkspaceFilePreview({
   workspaceId,
   workspaceName,
@@ -759,6 +783,10 @@ function WorkspaceFilePreview({
   );
   const content = text?.content;
 
+  /**
+   * Copies the file's path or its content, and shows the message that the
+   * caller chose for the result. A refusal by the browser is noted.
+   */
   async function copy(
     value: string,
     successTitle: string,
@@ -767,7 +795,8 @@ function WorkspaceFilePreview({
     try {
       await clipboardWriteText(value);
       toast.success({ title: successTitle });
-    } catch {
+    } catch (error) {
+      noteErrorKind("clipboard", "copying failed", error);
       toast.error({ title: errorTitle });
     }
   }

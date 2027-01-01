@@ -6,6 +6,7 @@ import {
   type LanguageModelUsage,
 } from "ai";
 import { z } from "zod";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import type { ModelConfigRow } from "@/lib/db/modelConfigs";
 import type { NewGenerationUsageRow } from "@/lib/db/schema";
 import { resolveModelCapabilities } from "@/lib/providers/server/model-catalog";
@@ -105,6 +106,24 @@ export function readScoresFromText(
  * added to the request, as endpoints disagree on what they accept; the model's
  * saved request parameters still apply. Never throws: a failed call scores
  * nothing, and the router falls back to its default model.
+ *
+ * One saved parameter is left out: OpenAI's long cache. Writing to it costs
+ * more than usual, and these prompts are sent only once, so nothing would ever
+ * be read from it.
+ *
+ * An error is noted in the log, since the person only sees that the default
+ * model answers. The server's console gets the whole error. Its tokens are
+ * still counted when the provider reports them.
+ *
+ * @param modelConfig - The model that scores.
+ * @param conversation - The messages, of which only the last few are sent,
+ *   shortened.
+ * @param conditions - The conditions in the administrator's words.
+ * @param chatId - The chat, for the provider's own routing.
+ * @param signal - Stops the call together with the turn. It also ends after
+ *   `ROUTER_SCORING_TIMEOUT_MS`.
+ * @returns One probability from 0 to 1 for each condition, or null, and what
+ *   the call used, or null if that isn't known.
  */
 export async function scoreConditions({
   modelConfig,
@@ -173,6 +192,7 @@ export async function scoreConditions({
       usage: scoringUsage(modelConfig, result.usage, result.finishReason),
     };
   } catch (error) {
+    noteErrorKind("models", "scoring a router's conditions failed", error);
     console.warn("[model-router] scoring failed:", error);
     // A reply that did not fit the schema was still paid for.
     if (NoObjectGeneratedError.isInstance(error) && error.usage) {

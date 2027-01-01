@@ -17,6 +17,9 @@ vi.mock("@/lib/providers/server/registry", () => ({
 
 import { ProviderConfigurationError } from "@/lib/providers/server/errors";
 import { pingModel } from "./modelHealth";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const config = {
   providerId: "custom" as const,
@@ -53,6 +56,8 @@ describe("model health", () => {
       error: "unsupported model family",
     });
     expect(mocks.generateText).not.toHaveBeenCalled();
+    // The kind of the error tells a wrong setting from a provider that failed.
+    expectNote(notes, "models", "testing a model failed", { error: "ProviderConfigurationError" });
   });
 
   it("distinguishes an upstream request failure", async () => {

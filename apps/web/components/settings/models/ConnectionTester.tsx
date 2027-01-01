@@ -1,5 +1,6 @@
 "use client";
 
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { ErrorNotice } from "@/components/ui/error-notice";
 import { apiError, getErrorMessage } from "@overtchat/shared";
 import { useState } from "react";
@@ -36,11 +37,30 @@ export interface ConnectionTesterProps {
   disabled?: boolean;
 }
 
+/**
+ * A button that sends one short message to a model with the settings as they
+ * are entered now, before they are saved.
+ *
+ * @remarks The server makes the call, so the test takes the same way as a real
+ *   chat. A success shows the answer, the time and the tokens. An error shows
+ *   the provider's reason. A new test removes the last result. The component
+ *   doesn't react to changed settings itself; the parent gives it a new `key`,
+ *   so that an old result disappears with them.
+ *
+ * @param props.args - The connection to test. The button is off without an
+ *   address or a model.
+ * @param props.disabled - Turns the button off as well.
+ */
 export function ConnectionTester({ args, disabled }: ConnectionTesterProps) {
   const { t } = useTranslation();
   const [pinging, setPinging] = useState(false);
   const [result, setResult] = useState<PingResult | null>(null);
 
+  /**
+   * Runs the test. A refusal by the provider is shown but not noted, because it
+   * is the answer that the test was for. Only a request that breaks, or an
+   * answer that can't be read, is noted.
+   */
   async function ping() {
     setPinging(true);
     setResult(null);
@@ -76,6 +96,7 @@ export function ConnectionTester({ args, disabled }: ConnectionTesterProps) {
         outputTokens: json.outputTokens ?? null,
       });
     } catch (e) {
+      noteErrorKind("models", "testing a model failed", e);
       setResult({
         ok: false,
         error: getErrorMessage(e, t("models.connectionTester.connectError")),

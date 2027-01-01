@@ -18,6 +18,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { AgentBranchPicker } from "@/components/agents/AgentBranchPicker";
 import { SidebarToggle } from "@/components/SidebarToggle";
@@ -35,6 +36,30 @@ import { toast } from "@/components/ui/toast";
 const PANE_TOGGLE_CLASS =
   "aria-pressed:bg-accent aria-pressed:text-foreground aria-pressed:hover:bg-accent";
 
+/**
+ * The bar above an agent session: which agent, which folder and branch, the
+ * session's menu, and the buttons for the terminal and the files.
+ *
+ * @remarks
+ * It holds no state. The session's page owns the dialogs and the panes, and
+ * this bar only calls back. The one thing it fetches itself is the workspace's
+ * Git status, which it asks for often enough to follow a running turn.
+ *
+ * What a session doesn't have or its agent doesn't support is left out: no pin
+ * without `pinned`, no rename for agents that can't, no branch outside Git, no
+ * session id before the agent has given one. What isn't possible right now is
+ * turned off: compacting during a turn or a command, and compacting and
+ * renaming in a session that can only be looked at.
+ *
+ * @param props.running - Whether a turn is in progress. Turns off compacting
+ *   and switching the branch.
+ * @param props.commandPending - Whether a command is on its way to the agent.
+ * @param props.readOnly - Whether the session can only be looked at.
+ * @param props.providerSessionId - The agent's own id for the session, for its
+ *   command line; null while unknown.
+ * @param props.accountUsageAvailable - Whether this agent can report the
+ *   account's usage.
+ */
 export function AgentSessionHeader({
   provider,
   workspaceId,
@@ -88,6 +113,11 @@ export function AgentSessionHeader({
   }).data;
   const branch = gitStatus?.branch;
 
+  /**
+   * Copies a path, a branch name or an id, and says whether it worked. The
+   * messages come from the caller, so that they name what was copied. A refusal
+   * by the browser is noted.
+   */
   async function copyWorkspaceValue(
     value: string,
     successTitle: string,
@@ -96,7 +126,8 @@ export function AgentSessionHeader({
     try {
       await clipboardWriteText(value);
       toast.success({ title: successTitle });
-    } catch {
+    } catch (error) {
+      noteErrorKind("clipboard", "copying failed", error);
       toast.error({ title: errorTitle });
     }
   }

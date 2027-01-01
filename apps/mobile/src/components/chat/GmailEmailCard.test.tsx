@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { parseHTML } from "linkedom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { lateReports } from "@/testing/lateReports";
 import { I18nextProvider } from "react-i18next";
 import { i18n } from "@overtchat/shared/i18n";
 import { replacedGmailEmailIds, type GmailToolPart } from "@overtchat/shared";
@@ -82,6 +83,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  await lateReports();
   vi.unstubAllGlobals();
 });
 

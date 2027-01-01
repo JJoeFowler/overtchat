@@ -5,12 +5,17 @@ import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useAgentDraft, writeAgentDraft } from "./drafts";
+import { expectNote, log, startLog } from "@/testing/notes";
 
 const native = vi.hoisted(() => ({
   server: "https://a.example",
   user: "alice",
   disk: "",
   write: vi.fn(),
+  // The files a damaged one was copied to, and which of the disk's actions
+  // fails in the current test.
+  copies: new Map<string, string>(),
+  refuses: "",
 }));
 vi.mock("expo-file-system", () => ({
   Paths: { document: "/documents" },
@@ -18,6 +23,14 @@ vi.mock("expo-file-system", () => ({
     create() {}
   },
   File: class {
+    constructor(
+      _folder: unknown,
+      readonly name: string,
+    ) {}
+    copySync(to: { name: string }) {
+      if (native.refuses === "copy") throw new Error("private disk is full");
+      native.copies.set(to.name, native.disk);
+    }
     get exists() {
       return !!native.disk;
     }
@@ -25,6 +38,7 @@ vi.mock("expo-file-system", () => ({
       return native.disk;
     }
     writeSync(value: string) {
+      if (native.refuses === "write") throw new Error("private disk is full");
       native.disk = value;
       native.write(value);
     }
@@ -174,4 +188,99 @@ it("drops the fork drafts a new fork leaves behind", () => {
   expect(stored[key("fork:sending")].forkContext.text).toBe("second");
   expect(stored[key("fork:other-account", "bob")].forkContext.text).toBe("third");
   expect(stored[key("new:prune-test")].message).toBe("Kept");
+});
+
+/**
+ * Starts the app again with a certain draft file on the phone. The file is read
+ * only once per start, so each test about a damaged one needs a start of its
+ * own.
+ *
+ * @param disk - What the draft file holds.
+ * @returns The function that a chat uses to hand a draft to an agent session.
+ */
+async function restart(disk: string) {
+  vi.resetModules();
+  startLog();
+  native.disk = disk;
+  native.copies.clear();
+  native.refuses = "";
+  return (await import("./drafts")).writeAgentDraft;
+}
+
+/** A new draft, saved after the start. */
+const draft = { message: "New", images: [] };
+
+/**
+ * A crash while saving can cut the file off. Without a copy, the next save
+ * would replace it, and with it every draft of every session, without a word.
+ */
+it("keeps a damaged file beside the drafts before it is replaced, once", async () => {
+  // Arrange: a cut file with something typed in it, and a copy from an earlier
+  // accident that must not be lost either.
+  const write = await restart('{"private words');
+  native.copies.set("drafts-damaged-1.json", "an earlier one");
+
+  // Act: save twice, since only the first save has a damaged file in front of
+  // it.
+  expect(write("new:damaged", native.user, draft)).toBe(true);
+  expect(write("new:damaged", native.user, draft)).toBe(true);
+
+  // Assert: one new copy with the old text, the new draft is on the disk, and
+  // the note doesn't quote what was typed.
+  expect([...native.copies.values()]).toEqual(["an earlier one", '{"private words']);
+  expect(Object.values(JSON.parse(native.disk))).toEqual([draft]);
+  expectNote("agents", "could not read the saved drafts", { error: "SyntaxError: " });
+  expect(JSON.stringify(log())).not.toContain("private");
+});
+
+/**
+ * Keeping the damaged file is a favor. If it fails, for example on a full disk,
+ * it must not stop somebody from saving what they write now.
+ */
+it("saves new drafts although the damaged file can't be kept", async () => {
+  // Arrange: a damaged file, and a disk that refuses the copy only.
+  const write = await restart("{");
+  native.refuses = "copy";
+
+  // Act and Assert: the save itself works and says so.
+  expect(write("new:damaged", native.user, draft)).toBe(true);
+
+  // Assert: the draft is on the disk, and the failed copy is noted without the
+  // disk's message.
+  expect(Object.values(JSON.parse(native.disk))).toEqual([draft]);
+  expectNote("agents", "could not keep the damaged drafts", { error: "Error: " });
+  expect(JSON.stringify(log())).not.toContain("private");
+});
+
+/**
+ * The counterpart: a normal start must not fill the phone with copies, one for
+ * each start.
+ */
+it("makes no copy of a file it can read", async () => {
+  // Arrange: a file that is fine and holds no drafts.
+  const write = await restart("{}");
+
+  // Act: save a draft.
+  expect(write("new:fine", native.user, draft)).toBe(true);
+
+  // Assert: no copy and no note.
+  expect(native.copies.size).toBe(0);
+  expect(log()).toEqual([]);
+});
+
+/**
+ * The screen shows a warning only if it is told. A save that failed in silence
+ * would lose the text at the next start.
+ */
+it("notes drafts that can't be saved, and says so", async () => {
+  // Arrange: a good file, and a disk that refuses to write.
+  const write = await restart("{}");
+  native.refuses = "write";
+
+  // Act and Assert: the answer is `false`, which is what the screen looks at.
+  expect(write("new:full", native.user, draft)).toBe(false);
+
+  // Assert: the log knows too, without the disk's message.
+  expectNote("agents", "could not save the drafts", { error: "Error: " });
+  expect(JSON.stringify(log())).not.toContain("private");
 });

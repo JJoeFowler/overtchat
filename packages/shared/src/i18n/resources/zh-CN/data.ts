@@ -34,6 +34,15 @@ export const data: Translation["data"] = {
     unshare: "取消分享",
     empty: "没有已分享的对话。",
   },
+  errorLog: {
+    title: "错误日志",
+    description:
+      "出现问题时，OvertChat 会记录在你的服务器上。此设置适用于使用该服务器的所有人。",
+    fullErrors: "保留完整的错误信息",
+    fullErrorsDescription:
+      "能更清楚地说明原因，但可能包含对话内容和文件名。密码和密钥会在可识别的范围内去除。",
+    failed: "无法加载或保存此设置。",
+  },
   mobile: {
     export: {
       description: "将你的对话保存为 OvertChat JSON 文件，以便备份或重新导入。",

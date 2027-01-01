@@ -1,4 +1,9 @@
+/**
+ * Folders on a machine that has no saved connection yet, for the setup form.
+ */
+
 import { z } from "zod";
+import { noteConnectorError } from "@/lib/agents/connector/note";
 import { auth } from "@/lib/auth/server";
 import {
   connectionAccessError,
@@ -9,8 +14,13 @@ import type { ConnectorShellMode } from "@overtchat/agent-bridge";
 import { hostConnectorBroker } from "@/lib/agents/connector/broker";
 import { getAvailableHostConnector } from "@/lib/db/hostConnectors";
 
+/** Seconds this route may run; two shell modes may be tried in that time. */
 export const maxDuration = 30;
 
+/**
+ * The machine to look at, and an absolute path or nothing for the connector's
+ * own starting folder.
+ */
 const requestSchema = z.object({
   target: agentDiscoveryTargetSchema,
   path: z
@@ -23,6 +33,22 @@ const requestSchema = z.object({
     .optional(),
 });
 
+/**
+ * Lists the folders on a machine that is being set up.
+ *
+ * It is a POST because the machine comes in the body: there is no saved
+ * connection whose id could stand for it. The caller must be signed in (401),
+ * be an administrator (403) and have access to the Host Connector (404).
+ *
+ * No shell mode is known yet, so the interactive shell is tried first and the
+ * login shell after it. The first answer wins. When both fail, the error of the
+ * interactive shell is the one that is reported, and one note is written, not
+ * one for each attempt. The note has no path and no host of its own.
+ *
+ * @param request - The request with `{ target, path? }` as JSON.
+ * @returns 200 with `{ directory }`; 400 for an invalid body or when neither
+ *   shell could list the folder; or one of the refusals above.
+ */
 export async function POST(request: Request) {
   const session = await auth.api.getSession({ headers: request.headers });
   if (!session) return new Response("Unauthorized", { status: 401 });
@@ -70,6 +96,7 @@ export async function POST(request: Request) {
     }
     throw firstError ?? new Error("The directory could not be opened.");
   } catch (error) {
+    noteConnectorError("listing a folder failed", error);
     return Response.json(
       { error: connectionErrorMessage(error) },
       { status: 400 },

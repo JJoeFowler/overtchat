@@ -14,6 +14,10 @@ import type { Dictation, DictationError } from "@/lib/useDictation";
  * Microphone control shared by the chat and agent composers. Each composer owns
  * its `useDictation` handle so it can also start capture from its slash-command
  * palette, and passes that handle down here.
+ *
+ * A press starts a dictation, and the next one stops it, also while the browser
+ * still asks for the microphone. The button only turns red once something is
+ * being recorded.
  */
 export function DictateButton({
   dictation,
@@ -32,6 +36,7 @@ export function DictateButton({
 }) {
   const { t } = useTranslation();
   const recording = dictation.status === "recording";
+  const canStop = recording || dictation.status === "starting";
   const transcribing = dictation.status === "transcribing";
   return (
     <Button
@@ -44,16 +49,16 @@ export function DictateButton({
           "bg-destructive text-destructive-foreground hover:bg-destructive hover:text-destructive-foreground",
       )}
       onClick={() => {
-        if (recording) {
+        if (canStop) {
           dictation.stop();
         } else if (dictation.status === "idle") {
           onBeforeStart?.();
           void dictation.start();
         }
       }}
-      disabled={transcribing || (disabled && !recording)}
+      disabled={transcribing || (disabled && !canStop)}
       aria-label={
-        recording
+        canStop
           ? t("chat.dictation.stop")
           : transcribing
             ? t("chat.dictation.transcribing")
@@ -63,7 +68,7 @@ export function DictateButton({
     >
       {transcribing ? (
         <Loader2 className={motionClasses.spinner} />
-      ) : recording ? (
+      ) : canStop ? (
         <Square className="size-3 fill-current" />
       ) : (
         <Mic />

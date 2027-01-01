@@ -8,6 +8,7 @@ import {
   type AppLanguage,
   type SupportedLocale,
 } from "@overtchat/shared/i18n";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 
 /** Per-browser language choice, kept with the other device preferences. */
 export const LANGUAGE_STORAGE_KEY = "overtchat_language";
@@ -17,11 +18,21 @@ export function systemLocales(): readonly string[] {
   return navigator.languages?.length ? navigator.languages : [navigator.language];
 }
 
+/**
+ * The language that was chosen in this browser.
+ *
+ * It runs while the page loads, before anything is shown, so it must never
+ * throw. A storage that is forbidden or holds text that isn't JSON is noted in
+ * the log; an unknown language isn't. All count as no choice.
+ *
+ * @returns The choice, or the default, which follows the browser's languages.
+ */
 function storedLanguage(): AppLanguage {
   try {
     const raw = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
     return raw === null ? DEFAULT_APP_LANGUAGE : parseAppLanguage(JSON.parse(raw));
-  } catch {
+  } catch (error) {
+    noteErrorKind("storage", "reading the browser's storage failed", error, { used: "language" });
     return DEFAULT_APP_LANGUAGE;
   }
 }

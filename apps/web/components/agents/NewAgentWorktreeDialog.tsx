@@ -10,6 +10,7 @@ import type {
   AgentWorkspaceGitBaseRef,
   AgentWorkspaceGitBranch,
 } from "@overtchat/agent-bridge";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { useSidebar } from "@/components/sidebar-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,6 +29,7 @@ import { useCreateAgentWorktree } from "@/lib/queries/agentConnections";
 import { useAgentWorkspaceGitBranches } from "@/lib/queries/agentWorkspaces";
 import { cn } from "@/lib/utils";
 
+/** Words for a suggested branch name, together with the nouns below. */
 const ADJECTIVES = [
   "amber",
   "brisk",
@@ -81,6 +83,26 @@ function baseRef(branch: AgentWorkspaceGitBranch): AgentWorkspaceGitBaseRef {
     : { kind: "local", name: branch.name };
 }
 
+/**
+ * Creates a Git worktree, a second folder of the same repository with its own
+ * branch, and starts a session in it. That way an agent can work without
+ * touching the files of the first folder.
+ *
+ * @remarks The person chooses the branch to start from and the new branch's
+ *   name. Until they choose, the start is the current branch, or the first in
+ *   the list when no branch is checked out. A pair of random words is filled in
+ *   as the name, so that nobody has to think of one; closing the dialog makes a
+ *   new one.
+ *
+ * The branches are fetched only while the dialog is open. It can't be closed
+ * while the worktree is being created, so that a failure still has a place to
+ * appear.
+ *
+ * @param props.workspaceId - The workspace the worktree is made from.
+ * @param props.provider - The agent that the new session starts with.
+ * @param props.onCreated - Called with the new workspace's id, before the page
+ *   changes.
+ */
 export function NewAgentWorktreeDialog({
   open,
   onOpenChange,
@@ -127,6 +149,13 @@ export function NewAgentWorktreeDialog({
     }
   }
 
+  /**
+   * Creates the worktree and opens the page for a new session in it.
+   *
+   * The page changes last, after the dialog and the phone's drawer have closed.
+   * A failure, such as a name that is taken, is noted and shown in the dialog,
+   * which keeps what was entered.
+   */
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!selected || !name || create.isPending) return;
@@ -153,6 +182,7 @@ export function NewAgentWorktreeDialog({
         search: { workspaceId: created.workspaceId, provider },
       });
     } catch (cause) {
+      noteErrorKind("agents", "creating a worktree failed", cause);
       setError(cause instanceof Error ? cause.message : String(cause));
     }
   }

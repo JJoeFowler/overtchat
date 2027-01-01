@@ -21,6 +21,9 @@ import {
 } from "./agentSessions";
 import { agentSessionKeys } from "./keys";
 import type { AgentSessionReplica } from "@/lib/agents/sessionReplica";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 function snapshot(sessionId = "session") {
   return {
@@ -349,6 +352,11 @@ describe("useAgentSession", () => {
     expect(FakeEventSource.instances.at(-1)?.url).toBe(
       "/api/agent-sessions/session/events?sync=1&state=1&after=epoch%3A3",
     );
+    // The page repairs itself and nobody sees a failure, so the note is all
+    // that is left of it.
+    expectNote(notes, "agents", "continuing a session failed, loading all of it", {
+      sessionId: "session", error: "Error",
+    });
   });
 
   it.each([401, 403, 404])(

@@ -5,6 +5,8 @@ import {
   type SpeechService,
 } from "@overtchat/shared";
 import { i18n } from "@overtchat/shared/i18n";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
+import { note } from "@overtchat/shared/diagnostics";
 import { getServerCapability } from "@/lib/db/serverCapabilities";
 
 type SpeechConfig = Pick<
@@ -40,13 +42,26 @@ function speechFailure(
   return response;
 }
 
+/**
+ * Turns a speech provider's refusal into an answer that the apps can explain.
+ *
+ * The provider's own text is thrown away unread, because it can hold the key or
+ * what was said. The log gets the service and the status. The answer tells
+ * apart what the person can do something about: a wrong key, too many requests,
+ * a timeout, and everything else as a fault of the provider.
+ *
+ * @param service - `stt` for dictation, `tts` for reading aloud.
+ * @param response - The refusal. Its body is cancelled, so that the connection
+ *   is free again.
+ * @returns The answer for the app, with a code and a translated message.
+ */
 async function upstreamFailure(
   service: SpeechService,
   response: Response,
 ): Promise<Response> {
   await response.body?.cancel().catch(() => {});
   // Log status, never provider bodies, credentials, URLs, or submitted content.
-  console.warn("Speech provider rejected request", {
+  note("speech", "the speech provider refused a request", {
     service,
     status: response.status,
   });
@@ -59,6 +74,20 @@ async function upstreamFailure(
   return speechFailure(service, "speech_provider_error", 502);
 }
 
+/**
+ * Sends a request to the speech provider. A refusal and a provider that can't
+ * be reached both become an answer for the app. The second is noted in the log
+ * here, the first in `upstreamFailure`.
+ *
+ * @param service - `stt` or `tts`.
+ * @param request - The app's request. When it is cancelled, so is this one.
+ * @param url - The provider's address.
+ * @param init - The method, headers and body.
+ * @returns The provider's answer if it is a good one, otherwise the app's
+ *   error.
+ * @throws {unknown} When the app cancelled. That isn't noted, since nothing
+ *   failed.
+ */
 async function fetchSpeech(
   service: SpeechService,
   request: Request,
@@ -74,12 +103,36 @@ async function fetchSpeech(
   } catch (error) {
     // A cancelled caller must not be reported as a service outage.
     if (request.signal.aborted) throw error;
+    noteErrorKind("speech", "reaching the speech provider failed", error, { service });
     const code = "speech_unreachable";
-    console.warn("Speech provider request failed", { service, code });
     return speechFailure(service, code, 502);
   }
 }
 
+/**
+ * Turns a recording into text with the speech service that an administrator
+ * chose. The apps talk to this server and not to the service, so the key and
+ * the address stay here.
+ *
+ * The size is checked twice. The header allows a refusal before anything is
+ * loaded, but it can be missing or wrong, so the file itself counts in the end.
+ * A recording that breaks off on its way is answered like a missing file, and
+ * noted, unless the app cancelled.
+ *
+ * The service's answer is checked before it is passed on: unless plain text was
+ * asked for, it must be JSON with a `text`. A service that answers with
+ * something else, such as an error page with status 200, would otherwise look
+ * like an empty dictation. An answer that isn't JSON is noted with its size.
+ * JSON without a text is refused in the same way, but not noted. A connection
+ * that breaks while the answer arrives is noted, too.
+ *
+ * @param request - The app's form with `file`, and optionally `language` and
+ *   `response_format`.
+ * @param capability - The service and its settings. Tests pass their own.
+ * @returns The service's answer. 400 without a file, 413 above 25 MB, otherwise
+ *   an error with a code that says what is wrong with the service.
+ * @throws {unknown} When the app cancelled.
+ */
 export async function proxyTranscription(
   request: Request,
   capability: SpeechConfig = getServerCapability("stt"),
@@ -95,7 +148,11 @@ export async function proxyTranscription(
   if (capability.provider === "disabled")
     return speechFailure("stt", "speech_disabled", 503);
   if (!baseUrl) return speechFailure("stt", "speech_not_configured", 503);
-  const incoming = await request.formData().catch(() => null);
+  const incoming = await request.formData().catch((error) => {
+    // The answer below calls this a missing file, although it was cut off.
+    if (!request.signal.aborted) noteErrorKind("speech", "a recording did not arrive whole", error);
+    return null;
+  });
   const file = incoming?.get("file");
   if (!(file instanceof File)) {
     return new Response("Missing audio file", { status: 400 });
@@ -137,7 +194,10 @@ export async function proxyTranscription(
       let result: unknown;
       try {
         result = JSON.parse(new TextDecoder().decode(bytes));
-      } catch {
+      } catch (error) {
+        noteErrorKind("speech", "the speech provider's answer could not be read", error, {
+          service: "stt", size: bytes.byteLength,
+        });
         /* Invalid provider response. */
       }
       if (
@@ -154,6 +214,7 @@ export async function proxyTranscription(
     });
   } catch (error) {
     if (request.signal.aborted) throw error;
+    noteErrorKind("speech", "reading the speech provider's answer failed", error, { service: "stt" });
     return speechFailure("stt", "speech_unreachable", 502);
   }
 }

@@ -10,6 +10,9 @@ import {
 } from "vitest";
 import { createIntegrationTestDatabase } from "@/lib/integrations/test-database";
 import { INTEGRATIONS } from "@/lib/integrations/schema";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 vi.mock("server-only", () => ({}));
 
@@ -498,6 +501,10 @@ describe("access tokens", () => {
       connections.getIntegrationAccessToken("ada", "gmail"),
     ).rejects.toMatchObject({ code: "needs_reconnect" });
     expect(calls).toHaveLength(1);
+    // The code tells that the sign-in is over, and not that Google was away.
+    expectNote(notes, "integrations", "refreshing a sign-in failed", {
+      error: "IntegrationError", code: "invalid_grant", status: 400,
+    });
   });
 
   it("keeps the connection through a failure that is not the user's", async () => {

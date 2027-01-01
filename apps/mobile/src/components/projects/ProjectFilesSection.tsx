@@ -17,6 +17,7 @@ import {
 } from "@/lib/queries/project-files";
 import { useTheme } from "@/lib/theme";
 import { toastError } from "@/lib/toast";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 /** Attachment types the model reads as text; images are not reference files. */
 const DOCUMENT_TYPES = [
@@ -28,9 +29,15 @@ const DOCUMENT_TYPES = [
 ];
 
 /**
- * Reference files every chat in the project can read. Files upload through
- * the attachment route and link to the project; the model reaches them with
- * the file tools rather than through the conversation.
+ * Reference files every chat in the project can read. Files upload through the
+ * attachment route and link to the project; the model reaches them with the
+ * file tools rather than through the conversation.
+ *
+ * `uploading` holds the names of the files on their way, which are listed below
+ * the finished ones and count toward the limit.
+ *
+ * @param projectId - The project.
+ * @param onOpenChat - Opens the chat that a file came from.
  */
 export function ProjectFilesSection({
   projectId,
@@ -51,6 +58,17 @@ export function ProjectFilesSection({
   const count = files?.length ?? 0;
   const full = count + uploading.length >= MAX_PROJECT_FILES;
 
+  /**
+   * Lets the person choose files and adds them one after the other.
+   *
+   * Those beyond the project's limit are left out, and a message says how many
+   * still fit. Pictures are refused, each with a message, since the model reads
+   * a project's files as text. A file that fails is noted with its type and
+   * shown by its name, and the next one is tried all the same.
+   *
+   * @throws What the picker throws when the phone can't open it. The button
+   *   notes and shows that.
+   */
   async function pickFiles() {
     const result = await DocumentPicker.getDocumentAsync({
       multiple: true,
@@ -88,6 +106,7 @@ export function ProjectFilesSection({
       try {
         await addMutation.mutateAsync(file);
       } catch (error) {
+        noteErrorKind("uploads", "could not add a file to a project", error, { type: file.type });
         toastError(
           t("projects.mobile.files.addError", { filename: file.name }),
           error,
@@ -101,15 +120,21 @@ export function ProjectFilesSection({
     }
   }
 
+  /**
+   * Removes the file that the question was about. A failure is noted without
+   * the file's name and shown.
+   */
   function confirmRemove() {
     const file = removing;
     if (!file) return;
     removeMutation.mutate(file.uploadId, {
-      onError: (error) =>
+      onError: (error) => {
+        noteErrorKind("projects", "could not remove a file from a project", error);
         toastError(
           t("projects.mobile.files.removeError", { filename: file.filename }),
           error,
-        ),
+        );
+      },
     });
   }
 
@@ -240,7 +265,12 @@ export function ProjectFilesSection({
               accessibilityLabel={t("projects.files.addFiles")}
               accessibilityHint={t("projects.mobile.files.addFilesHint")}
               disabled={full}
-              onPress={() => void pickFiles()}
+              onPress={() => {
+                pickFiles().catch((error) => {
+                  noteErrorKind("uploads", "could not open the camera or the files", error, { from: "project" });
+                  toastError(t("chat.mobile.pickerFailed"), t("chat.errors.tryAgain"));
+                });
+              }}
               style={({ pressed }) => [
                 styles.row,
                 (count > 0 || uploading.length > 0) && divider,

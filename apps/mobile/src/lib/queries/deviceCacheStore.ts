@@ -3,6 +3,7 @@ import {
   openDatabaseAsync,
   type SQLiteDatabase,
 } from "expo-sqlite";
+import { noteError } from "@overtchat/shared/diagnostics";
 
 /** One saved value larger than this is not kept: reading it back would cost more than asking the server. */
 export const MAX_ENTRY_CHARS = 2 * 1024 * 1024;
@@ -17,7 +18,18 @@ let opened: Promise<SQLiteDatabase | null> | undefined;
 /** A clear in progress: the file is not opened again until it is gone. */
 let clearing: Promise<void> = Promise.resolve();
 
-/** The cache file, or null on a device where it cannot be opened. */
+/**
+ * Opens the cache file the first time it is needed and gives the same open file
+ * from then on. It waits for a clearing that is still under way, so the file of
+ * an account that signed out isn't opened again while it is being deleted.
+ *
+ * The table is created if it is missing. If that fails, the file is closed
+ * again, because an open file couldn't be deleted at sign-out. Each failure is
+ * noted, also one of the closing.
+ *
+ * @returns The open file, or null on a device where it cannot be opened. That
+ *   stays so until the app is started again or the cache is cleared.
+ */
 function database(): Promise<SQLiteDatabase | null> {
   opened ??= clearing
     .then(() => openDatabaseAsync(DATABASE))
@@ -33,18 +45,27 @@ function database(): Promise<SQLiteDatabase | null> {
         );
       } catch (error) {
         // A file left open could not be deleted when the account signs out.
-        await db.closeAsync().catch(() => {});
+        await db.closeAsync().catch((cause) => noteError("device cache", "could not close the file", cause));
         throw error;
       }
       return db;
     })
-    .catch(() => null);
+    .catch((error) => {
+      noteError("device cache", "could not open the file", error);
+      return null;
+    });
   return opened;
 }
 
 /**
- * Runs one statement against the cache. A cache that fails is a cache that is
- * empty: the caller then reads from the server as it would have without one.
+ * Runs one piece of work on the cache's database. A cache that fails is a cache
+ * that is empty: the caller then reads from the server as it would have without
+ * one. The failure is noted.
+ *
+ * @param work - What to do with the open file.
+ * @param fallback - What counts when the file can't be opened or the work
+ *   fails.
+ * @returns The result of the work, or the fallback. It never throws.
  */
 async function run<T>(
   work: (db: SQLiteDatabase) => Promise<T>,
@@ -53,7 +74,8 @@ async function run<T>(
   try {
     const db = await database();
     return db ? await work(db) : fallback;
-  } catch {
+  } catch (error) {
+    noteError("device cache", "could not read or write", error);
     return fallback;
   }
 }

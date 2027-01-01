@@ -1,4 +1,5 @@
 import type { ModelMessage } from "ai";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import {
   contextText,
   countMessageTokens,
@@ -119,6 +120,25 @@ export class ChatContextManager {
     return summary;
   }
 
+  /**
+   * Summarizes a text, and turns any failure into an error that the person can
+   * act on.
+   *
+   * If the reply was stopped, the stop is passed on as it is, because it isn't
+   * a failure. Anything else is noted in the log, without its message, unless
+   * that is known to be harmless or the administrator chose full error
+   * messages, because it could repeat the conversation. It becomes an error
+   * that says that nothing was lost. The first error stays attached as its
+   * cause.
+   *
+   * @param text - The part of the conversation to summarize.
+   * @param previous - The earlier summary, which is merged into the new one.
+   * @param limit - The most tokens the summary may have. Without it, the usual
+   *   limit of `summarize` holds.
+   * @returns The summary.
+   * @throws {Error} When there is no room for a summary, the model failed or
+   *   gave nothing, or the reply was stopped.
+   */
   private async summarizeOrThrow(
     text: string,
     previous = "",
@@ -128,6 +148,7 @@ export class ChatContextManager {
       return await this.summarize(text, previous, limit);
     } catch (error) {
       this.options.signal.throwIfAborted();
+      noteErrorKind("chat", "compacting a conversation failed", error);
       throw new Error(
         "Compaction failed. Your conversation and previous checkpoint are unchanged. Try again.",
         { cause: error },

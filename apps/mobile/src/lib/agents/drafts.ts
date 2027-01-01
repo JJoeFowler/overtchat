@@ -9,6 +9,7 @@ import type {
 } from "@overtchat/agent-bridge";
 import { getApiBase } from "@/lib/api";
 import { getAuthClient } from "@/lib/auth/client";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 export type DraftImage = AgentPromptImage & { size: number; uri: string };
 export type AgentDraft = {
@@ -29,24 +30,68 @@ const directory = new Directory(Paths.document, "agent-drafts");
 const file = new File(directory, "drafts.json");
 let drafts: Record<string, AgentDraft> | undefined;
 
+/** The file could not be read, and still holds what was in it. */
+let damaged = false;
+
+/**
+ * Gives the drafts of all agent sessions, read from the file the first time and
+ * from memory after that. Every use goes through here, so the file is read once
+ * per start of the app, and all screens share one object.
+ *
+ * A file that can't be read counts as empty, so the person can go on writing.
+ * It is noted without its text, and marked as damaged, because the next save
+ * would otherwise destroy the only copy of what somebody typed.
+ *
+ * @returns The drafts by key: the server, the account and the session as one
+ *   JSON text. The caller may change the object itself.
+ */
 function read() {
   if (!drafts) {
     try {
       drafts = file.exists ? JSON.parse(file.textSync()) : {};
-    } catch {
+    } catch (error) {
+      noteErrorKind("agents", "could not read the saved drafts", error);
       drafts = {};
+      damaged = true;
     }
   }
   return drafts!;
 }
 
-/** Writes the shared draft file; false when the device storage refused it. */
+/**
+ * Copies a damaged draft file to a name of its own, with the time in it, before
+ * the next save replaces it. It does so once; the file is readable again after
+ * that save. If the copy can't be made, that is noted and the save goes on: new
+ * drafts are worth more than an unreadable old file.
+ */
+function keepDamagedFile() {
+  if (!damaged) return;
+  damaged = false;
+  try {
+    file.copySync(new File(directory, `drafts-damaged-${Date.now()}.json`));
+  } catch (error) {
+    noteErrorKind("agents", "could not keep the damaged drafts", error);
+  }
+}
+
+/**
+ * Writes all drafts to the file. The text is made first, so that an error there
+ * leaves the old file as it was. Then the folder is created if needed, a
+ * damaged file is put aside, and the drafts are written.
+ *
+ * @returns Whether it worked. `false` when the phone's storage refused, which
+ *   is noted without the message, as that can name a file; the screen then says
+ *   that the draft isn't saved. In memory it is still there.
+ */
 function persist(): boolean {
   try {
+    const text = JSON.stringify(read());
     directory.create({ intermediates: true, idempotent: true });
-    file.writeSync(JSON.stringify(read()));
+    keepDamagedFile();
+    file.writeSync(text);
     return true;
-  } catch {
+  } catch (error) {
+    noteErrorKind("agents", "could not save the drafts", error);
     return false;
   }
 }

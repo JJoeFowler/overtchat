@@ -8,6 +8,11 @@ import {
   type ChatGenerationState,
 } from "@overtchat/shared";
 import type { UIMessage, UIMessageChunk } from "ai";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+// Each way of losing a reply has its own note, because they look alike to the
+// person.
+const notes = collectNotes();
 
 // A server the test answers by hand, one request at a time.
 interface Call {
@@ -299,6 +304,8 @@ describe("ChatReplyTransport", () => {
         "Stream already in progress for this chat",
       );
       expect(server.calls).toHaveLength(1);
+      // The status tells a refusal from a broken connection.
+      expectNote(notes, "chat", "the server refused a request about a reply", { status: 409 });
     });
 
     it("sends again when a send gets no answer, and takes the receipt it missed", async () => {
@@ -315,6 +322,10 @@ describe("ChatReplyTransport", () => {
 
       expect(server.pending.query.get("stream")).toBe("reply");
       expect(seen.state).toBe("open");
+      // It worked in the end, but the note shows that the connection is weak.
+      expectNote(notes, "chat", "sending a message got no answer", {
+        error: "TypeError: Network request failed",
+      });
     });
 
     it("gives up on a send the server never answers", async () => {
@@ -407,6 +418,10 @@ describe("ChatReplyTransport", () => {
       expect(deltas(seen)).toBe("One two three");
       expect(seen.state).toBe("closed");
       expect(settled).toEqual([]);
+      // Nobody sees this on the screen, since reading goes on by itself.
+      expectNote(notes, "chat", "the connection to a reply broke", {
+        error: "TypeError: Software caused connection abort",
+      });
     });
 
     it("tells its listeners when the connection changes", async () => {
@@ -443,6 +458,10 @@ describe("ChatReplyTransport", () => {
       expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
       expect(Math.max(...waits)).toBe(REPLY_RETRY_MAX_MS);
       expect(seen.state).toBe("open");
+      // A server that stays away must be told from a reply that ended.
+      expectNote(notes, "chat", "connecting to a reply failed", {
+        error: "TypeError: Network request failed",
+      });
     });
 
     it("starts from a short wait again once events arrive", async () => {
@@ -539,6 +558,8 @@ describe("ChatReplyTransport", () => {
       expect(seen.error).toEqual(new Error("Unauthorized"));
       expect(transport.getConnection()).toBe("connected");
       expect(lifecycle.listeners).toBe(0);
+      // Here it gives up for good, so the reason has to be kept.
+      expectNote(notes, "chat", "following a reply failed", { error: "Error" });
     });
 
     it("fails the reply on an event it cannot read", async () => {
@@ -548,6 +569,9 @@ describe("ChatReplyTransport", () => {
 
       expect(seen.state).toBe("failed");
       expect(seen.error).toEqual(new Error("The reply could not be read."));
+      // The number says which event it was. Its content stays out, as it is
+      // part of the reply.
+      expectNote(notes, "chat", "an event of a reply could not be read", { number: 1, error: "SyntaxError" });
     });
   });
 
@@ -765,6 +789,11 @@ describe("ChatReplyTransport", () => {
       server.pending.respond(json(state()));
       await flush();
       expect(seen.state).toBe("closed");
+      // The question is asked again, so only the log knows of the first
+      // failure.
+      expectNote(notes, "chat", "asking about a reply got no answer", {
+        error: "TypeError: Network request failed",
+      });
     });
 
     it("waits for a reply that is running but has nothing to read yet", async () => {

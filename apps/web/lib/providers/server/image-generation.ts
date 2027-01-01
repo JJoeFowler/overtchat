@@ -3,6 +3,7 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateImage, generateText } from "ai";
 import type { ImageGenerationOptions } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { MAX_BYTES_IMAGE } from "@/lib/extract";
 import { assertFetchedImageContent } from "@/lib/image-content";
 
@@ -54,7 +55,29 @@ const boundedFetch: typeof fetch = async (input, init) => {
   });
 };
 
-/** One request, with image bytes supplied directly for edits. Never replay a paid operation. */
+/**
+ * Makes one image, or edits the given ones, with whichever provider the model
+ * has. One request, with image bytes supplied directly for edits. Never replay
+ * a paid operation: a failure isn't tried again.
+ *
+ * 1. Custom servers and OpenRouter have their own requests. Google and OpenAI
+ *    go through the SDK. A size of "auto" is left out, and so is the quality,
+ *    which Google isn't sent at all.
+ * 2. The image has to be within the upload limit and really be an image of the
+ *    type it claims.
+ * 3. A failure is noted in the log with whether the time was up. The message
+ *    for the person has the key and header values of 8 characters or more taken
+ *    out and is cut to 500 characters.
+ *
+ * @param connection - The provider, address, key, headers and model.
+ * @param input - What to draw, the size and quality, and the images to change.
+ * @param signal - The person's stop. The request also ends by itself after four
+ *   minutes.
+ * @returns The image, its type, the tokens it used, and the cost if the
+ *   provider says it.
+ * @throws {Error} With a message that can be shown. A stop by the person has
+ *   its own and isn't noted, since nothing failed.
+ */
 export async function runImageProvider(
   connection: ImageConnection,
   input: ImageGenerationOptions & { prompt: string; references: Uint8Array[] },
@@ -163,6 +186,7 @@ export async function runImageProvider(
     };
   } catch (error) {
     if (signal?.aborted) throw new Error("Image generation stopped.");
+    noteErrorKind("images", "making an image failed", error, { timedOut: abortSignal.aborted });
     if (abortSignal.aborted)
       throw new Error(
         "Image generation timed out. Check the provider before retrying.",

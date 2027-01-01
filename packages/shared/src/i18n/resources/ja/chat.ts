@@ -189,6 +189,7 @@ export const chat: Translation["chat"] = {
     handOffToAgent: "エージェントに引き継ぐ",
     routedTo: "{{model}} が回答",
     handOffFailed: "エージェントに引き継げませんでした",
+    handOffTooLong: "このチャットは長すぎるため、ブラウザーから引き継げません。",
     handOffMessageMissing: "その返信は利用できません。もう一度お試しください。",
     handOffNoAgents: "利用可能なエージェントワークスペースはありません",
     handOffNoAgentsHint:
@@ -770,6 +771,7 @@ export const chat: Translation["chat"] = {
     unavailableForModel: "このモデルでは利用できません",
     cameraPermissionRequired: "カメラの権限が必要です",
     photoLibraryPermissionRequired: "写真ライブラリの権限が必要です",
+    pickerFailed: "カメラまたはファイルを開けませんでした",
     openProject: "プロジェクト {{name}} を開く",
     chatError: "チャットエラー",
     refreshMessagesFailed: "メッセージを更新できませんでした",

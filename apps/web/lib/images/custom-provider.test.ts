@@ -14,6 +14,9 @@ import {
   runImageProvider,
   type ImageConnection,
 } from "@/lib/providers/server/image-generation";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=";
@@ -181,6 +184,8 @@ describe("custom OpenAI Images HTTP contract", () => {
     expect(requests[0].body).toContain('name="image[]"');
     expect(requests[0].body).toContain('name="seed"\r\n\r\n7');
     expect(requests[0].body).toContain("Content-Type: image/png");
+    // Whether time ran out tells a slow provider from one that refused.
+    expectNote(notes, "images", "making an image failed", { timedOut: false, error: "Error" });
   });
   it.each([
     { editSize: undefined, expectedSize: "1024x1024" },
@@ -233,6 +238,8 @@ describe("custom OpenAI Images HTTP contract", () => {
       "The image provider returned invalid JSON.",
     );
     expect(requests).toHaveLength(1);
+    // The provider's text is private, so only the kind of the error is noted.
+    expectNote(notes, "images", "reading the image provider's answer failed", { error: "SyntaxError" });
   });
   it("bounds large responses before parsing", async () => {
     reply = { data: [{ b64_json: "A".repeat(32 * 1024 * 1024) }] };

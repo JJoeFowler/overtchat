@@ -25,6 +25,7 @@ import { textOf } from "@/lib/chat/text";
 import { formatMessageTime } from "@/lib/messageTime";
 import { useTheme } from "@/lib/theme";
 import type { useSpeech } from "@/lib/useSpeech";
+import { noteErrorKind } from "@/lib/noteFailures";
 import { AttachmentChip } from "./AttachmentChip";
 import { type ActivityPart, ChainOfThought } from "./ChainOfThought";
 import { DocumentCard } from "./DocumentCard";
@@ -123,7 +124,9 @@ function MessageBubbleView({
   const text = textOf(message);
 
   function copyText(t: string) {
-    Clipboard.setStringAsync(t).catch(() => {});
+    Clipboard.setStringAsync(t).catch((error) =>
+      noteErrorKind("chat", "could not copy a message", error, { size: t.length }),
+    );
     setCopied(true);
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => setCopied(false), 1200);

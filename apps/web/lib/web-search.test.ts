@@ -10,6 +10,9 @@ vi.mock("@/lib/db/serverCapabilities", () => ({
 }));
 
 import { fetchFailure, fetchReadable, searchWeb } from "./web";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 describe("configured web search provider", () => {
   afterEach(() => {
@@ -557,5 +560,7 @@ describe("fetch failures shown to users and models", () => {
     await expect(
       fetchReadable("https://1.1.1.1/overtchat-throttled"),
     ).rejects.toThrow("HTTP status 429");
+    // The status tells a site that refuses from one that is down.
+    expectNote(notes, "web", "reading a web page failed", { error: "HttpStatusError", status: 429 });
   });
 });

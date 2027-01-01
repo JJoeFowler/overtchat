@@ -3,6 +3,7 @@
 import { ApiError, apiError, getErrorMessage } from "@overtchat/shared";
 import { i18n } from "@overtchat/shared/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { apiUrl } from "@/lib/api-url";
 
 export type SpeechStatus = "idle" | "loading" | "playing" | "paused";
@@ -135,7 +136,10 @@ export function useSpeech() {
       urlRef.current = url;
 
       audio.src = url;
-      audio.play().catch(() => fail(i18n.t("chat.speech.startPlaybackFailed")));
+      audio.play().catch((error) => {
+        noteErrorKind("speech", "starting the playback failed", error);
+        fail(i18n.t("chat.speech.startPlaybackFailed"));
+      });
 
       void streamIntoMediaSource(mediaSource, text, ac, {
         onComplete: () => setCanSeek(true),
@@ -256,6 +260,7 @@ async function streamIntoMediaSource(
     }
   } catch (err) {
     if ((err as Error).name === "AbortError") return;
+    noteErrorKind("speech", "reading aloud failed", err);
     console.error("TTS stream error:", err);
     h.onError(
       networkErrorMessage(err),
@@ -297,6 +302,7 @@ async function playBlobFallback(
     await audio.play();
   } catch (err) {
     if ((err as Error).name === "AbortError") return;
+    noteErrorKind("speech", "reading aloud failed", err);
     console.error("TTS error:", err);
     h.onError(
       networkErrorMessage(err),

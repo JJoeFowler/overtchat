@@ -3,6 +3,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -82,6 +83,21 @@ export function GoogleAccessDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
+/**
+ * The administrator's form for the server's own access to Google: its id and
+ * its secret.
+ *
+ * @remarks
+ * The saved secret never comes back from the server; only whether there is one.
+ * So the field is empty, and leaving it empty keeps the saved one. It is
+ * required only when there is none.
+ *
+ * Removing takes everybody's connection away, so it is asked about first, in
+ * place of the form.
+ *
+ * @param props.client - What is saved now.
+ * @param props.onClose - Called after saving or removing, and on cancel.
+ */
 function GoogleAccessForm({
   client,
   onClose,
@@ -99,6 +115,9 @@ function GoogleAccessForm({
   const configured = client.clientId !== null;
   const busy = save.isPending || remove.isPending;
 
+  /**
+   * Saves the id and the secret. A failure is noted without them, and shown.
+   */
   async function onSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
@@ -108,6 +127,7 @@ function GoogleAccessForm({
       toast.success({ title: t("tools.connectors.googleAccess.savedTitle") });
       onClose();
     } catch (error) {
+      noteErrorKind("integrations", "saving the Google access failed", error);
       setError(
         getErrorMessage(
           error,
@@ -117,6 +137,10 @@ function GoogleAccessForm({
     }
   }
 
+  /**
+   * Removes the server's access. A failure is noted and shown with the
+   * question.
+   */
   async function onRemove() {
     if (busy) return;
     setError("");
@@ -125,6 +149,7 @@ function GoogleAccessForm({
       toast.success({ title: t("tools.connectors.googleAccess.removedTitle") });
       onClose();
     } catch (error) {
+      noteErrorKind("integrations", "removing the Google access failed", error);
       setError(
         getErrorMessage(
           error,

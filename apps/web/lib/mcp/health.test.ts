@@ -11,6 +11,9 @@ vi.mock("@/lib/mcp/runtime", () => ({
 
 import type { McpServerRow } from "@/lib/db/mcpServers";
 import { checkMcpServerHealth } from "./health";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const server: McpServerRow = {
   id: "reference",
@@ -56,5 +59,7 @@ describe("MCP server health", () => {
       ok: false,
       error: "connection refused",
     });
+    // The person sees the reason once. The log keeps that the test failed.
+    expectNote(notes, "mcp", "testing a server failed", { error: "Error" });
   });
 });

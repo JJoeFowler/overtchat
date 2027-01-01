@@ -1,5 +1,6 @@
 "use client";
 
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { ErrorNotice } from "@/components/ui/error-notice";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -63,6 +64,38 @@ import { SshHostPicker } from "./SshHostPicker";
 type Transport = "local" | "ssh";
 type RemoteMode = "detected" | "manual";
 
+/**
+ * Adds a folder that agents may work in: first the machine, then the folder,
+ * then the agents found there.
+ *
+ * @remarks **The machine** is the connector's own, or another one that it
+ *   reaches over SSH. A new SSH machine gets a connector of its own if
+ *   possible, since that keeps working when the first machine is away. This is
+ *   installed as soon as the machine is chosen. A machine that can't have a
+ *   connector, or where the installation can't even be started, is used over
+ *   SSH without a question. If an installation fails later, the error is shown
+ *   and the person can choose SSH. A machine that has been used over SSH before
+ *   stays that way.
+ *
+ * **`target`** sums this up: where folders and agents are looked for. It's null
+ * until the machine is ready, and nothing is fetched before that. The server
+ * keeps the result of an installation only for a short time, so the new
+ * connector is remembered here.
+ *
+ * **The folder** is chosen from a list or typed. Another machine clears the
+ * folder and closes the fields for an agent added by hand, but keeps the agent
+ * and the program entered there.
+ *
+ * **The agents** are found by themselves; one with an unusual command can be
+ * added by hand and replaces a found one of the same kind.
+ *
+ * Closing the dialog clears it. It can't be closed while the folder is being
+ * added.
+ *
+ * @param props.connectorId - The connector that the first machine runs.
+ * @param props.connections - What exists already, to recognize machines and
+ *   folders that were added before.
+ */
 export function AddAgentWorkspaceDialog({
   connectorId,
   localName,
@@ -217,7 +250,16 @@ export function AddAgentWorkspaceDialog({
     transport,
   ]);
 
-  /** Gives a machine not used before a Host Connector of its own. */
+  /**
+   * Gives a machine not used before a Host Connector of its own.
+   *
+   * A machine that is known, by its workspaces or by its connector, is left as
+   * it is. If the installation can't be started, or the call fails, which is
+   * noted, the machine is used over SSH instead. No error is shown, because
+   * that works too, only with less comfort.
+   *
+   * @param sshAlias - The machine's name in the SSH settings.
+   */
   async function setUpMachine(sshAlias: string) {
     const known =
       connections.some(
@@ -242,7 +284,8 @@ export function AddAgentWorkspaceDialog({
       });
       // A connector that cannot install one leaves the machine on SSH.
       if (!created.installing) setOverSsh(true);
-    } catch {
+    } catch (error) {
+      noteErrorKind("agents", "installing a connector on a machine failed", error);
       setOverSsh(true);
     }
   }
@@ -338,6 +381,18 @@ export function AddAgentWorkspaceDialog({
     void setUpMachine(parsed.data.sshAlias);
   }
 
+  /**
+   * Checks the choices and adds the folder with all agents found there.
+   *
+   * A missing machine or folder, a relative path and a folder that was added
+   * before are each refused with a message. Some agents can fail while others
+   * work; then the folder is added and a warning says how many failed. Only if
+   * all of it fails does the dialog stay open, with the error, which is also
+   * noted.
+   *
+   * `onAdded` is called after the dialog has closed, with the path as the
+   * machine writes it.
+   */
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!target) {
@@ -399,6 +454,7 @@ export function AddAgentWorkspaceDialog({
       onOpenChange(false);
       onAdded?.({ target, path: result.path ?? chosenPath });
     } catch (cause) {
+      noteErrorKind("agents", "adding a workspace failed", cause);
       setError(
         cause instanceof Error
           ? cause.message

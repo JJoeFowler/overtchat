@@ -3,6 +3,7 @@
 import { writeText as clipboardWriteText } from "clipboard-polyfill";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Streamdown } from "streamdown";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { useMarkdownLabels } from "@/lib/chat/useMarkdownLabels";
 import { useStickToBottom } from "use-stick-to-bottom";
 import {
@@ -758,6 +759,19 @@ function AgentPlanCard({
   );
 }
 
+/**
+ * Reads one agent message aloud, and stops it again.
+ *
+ * The text is stripped of its Markdown first, so that no symbols are spoken; a
+ * message with nothing left to say gets no button. While the audio loads the
+ * button cancels, while it plays it stops. There is no limit on the length
+ * here, because the player asks for a long text piece by piece.
+ *
+ * @param props.id - Names the message for the player, which plays one at a time
+ *   and shows by this id which one it is.
+ * @param props.text - The message in Markdown.
+ * @param props.speech - The page's one shared player.
+ */
 function AgentSpeakButton({
   id,
   text,
@@ -796,6 +810,15 @@ function AgentSpeakButton({
   );
 }
 
+/**
+ * Copies a message. Like `CopyButton` in the chat, with other words on the
+ * button.
+ *
+ * @param props.text - What is copied.
+ * @param props.disabled - Whether the button is off.
+ * @param props.subject - Changes only the button's words: an agent's `response`
+ *   or the person's own `message`.
+ */
 function AgentCopyButton({
   text,
   disabled,
@@ -826,7 +849,8 @@ function AgentCopyButton({
             setCopied(true);
             window.setTimeout(() => setCopied(false), 1_200);
           })
-          .catch(() => {
+          .catch((error) => {
+            noteErrorKind("clipboard", "copying failed", error);
             toast.error({
               title: t("agents.messages.copyFailedTitle"),
               description: t("agents.messages.copyFailedDescription"),

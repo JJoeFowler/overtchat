@@ -1,5 +1,6 @@
 import "server-only";
 import type { ImageModelUsage, LanguageModelUsage } from "ai";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import type { ModelPricing } from "@/lib/model-config/schema";
 import type { ProviderId } from "@/lib/providers/catalog";
 import {
@@ -64,6 +65,7 @@ function estimateWithCatalogRates(
   try {
     return estimateGenerationCostUnchecked(params, catalogRates);
   } catch (error) {
+    noteErrorKind("usage", "working out a reply's cost failed", error);
     console.error("[generation-cost]", error);
     return null;
   }

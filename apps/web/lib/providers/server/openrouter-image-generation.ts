@@ -1,5 +1,6 @@
 import "server-only";
 import type { ImageGenerationOptions } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import {
   decodeImageData,
   imageMediaType,
@@ -19,8 +20,22 @@ const ASPECT_RATIOS: Record<
 };
 
 /**
- * OpenRouter's dedicated images endpoint. Generation and editing share it, the
- * response carries the bytes inline, and usage reports the charge in USD.
+ * Makes or edits an image with OpenRouter's dedicated images endpoint.
+ * Generation and editing share it, the response carries the bytes inline, and
+ * usage reports the charge in USD.
+ *
+ * The app's sizes are sent as proportions. Images to change go along as text
+ * inside the JSON. Redirects are refused. An answer that can't be read, such as
+ * one that isn't JSON, is noted in the log.
+ *
+ * @param connection - The address, the key and the model.
+ * @param input - What to draw, the size and quality, and the images to change.
+ * @param fetcher - Sends the request.
+ * @param signal - Stops the request.
+ * @returns The image with its type, its tokens and what OpenRouter charged, if
+ *   it says so.
+ * @throws {Error} When OpenRouter can't be reached, refuses, with its reason if
+ *   it gives one, or doesn't send one image.
  */
 export async function runOpenRouterImageProvider(
   connection: ImageConnection,
@@ -70,6 +85,7 @@ export async function runOpenRouterImageProvider(
   try {
     payload = await response.json();
   } catch (error) {
+    noteErrorKind("images", "reading the image provider's answer failed", error);
     if (error instanceof SyntaxError)
       throw new Error("The image provider returned invalid JSON.");
     throw error;

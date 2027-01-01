@@ -1,5 +1,7 @@
 import "server-only";
 import { eq } from "drizzle-orm";
+import { noteError } from "@overtchat/shared/diagnostics";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { ChatRequestError } from "@/lib/chat/request";
 import { runChat } from "@/lib/chat/run";
 import { db } from "@/lib/db/client";
@@ -42,6 +44,31 @@ async function settledGeneration(userId: string, clientRequestId: string) {
  * Carries one claimed run through the chat pipeline as its owner: a new chat
  * titled with the task's name, the prompt as its first message, and the same
  * generation, tools and persistence as a message typed into the composer.
+ *
+ * 1. Checks the owner and the model. Without the account the run is "skipped".
+ *    A suspended account or a model that is gone is an "error" and also pauses
+ *    the task, because the next run would fail for the same reason.
+ * 2. Starts the reply. From the moment the message is saved, the run has a
+ *    chat, and `onChat` learns of it, so that a run that fails later can still
+ *    be opened. A refusal by the pipeline is an "error" with its words, whether
+ *    it is thrown or comes back as a response. Only the thrown one is noted in
+ *    the log.
+ * 3. Reads the reply to its end without using it, since the pipeline saves it
+ *    as the stream closes.
+ * 4. Takes the outcome from the saved record of the reply and not from the
+ *    stream. A stream can break although the reply was saved, and it can end
+ *    well although the model failed. The record can take a moment, so it is
+ *    asked for up to about 10 seconds.
+ *    - A finished reply is a "success".
+ *    - One that was cut off by `SCHEDULED_RUN_TIMEOUT_MS`, after 30 minutes, is
+ *      an "error", and one that was stopped by hand is "interrupted".
+ *    - A failed one, one without a record and one that still isn't finished are
+ *      each an "error".
+ *
+ * @param claim - The run and its task, already reserved for this process.
+ * @param onChat - Is told the new chat's ID.
+ * @returns How the run went, with the reason in words for the owner.
+ * @throws {unknown} For a failure that nobody foresaw.
  */
 async function execute(
   claim: ClaimedRun,
@@ -102,6 +129,7 @@ async function execute(
     );
   } catch (error) {
     if (error instanceof ChatRequestError) {
+      noteErrorKind("scheduled", "a run was refused", error, { runId: claim.runId, status: error.status });
       return { status: "error", error: error.message };
     }
     throw error;
@@ -117,7 +145,8 @@ async function execute(
   // Read the reply to its end, as a browser would; saving happens as it closes.
   try {
     await response.body?.pipeTo(new WritableStream());
-  } catch {
+  } catch (error) {
+    noteErrorKind("scheduled", "reading a run's reply failed", error);
     // A broken stream is reported by the generation's own record below.
   }
 
@@ -143,7 +172,20 @@ async function execute(
   }
 }
 
-/** Runs a claimed task to its end and records how it went. Never throws. */
+/**
+ * Runs a claimed task to its end and records how it went. Never throws, since
+ * nobody waits for it.
+ *
+ * A failure while the run goes on becomes its outcome. If the outcome itself
+ * can't be recorded, that is noted in the log and no alert is sent.
+ *
+ * The owner's phones get an alert if a run failed that already had a chat. A
+ * run that failed before its chat existed, was stopped by hand or was skipped
+ * sends none; the Scheduled page shows why. An alert that can't be sent is
+ * noted in the log.
+ *
+ * @param claim - The run and its task.
+ */
 export async function runScheduledTask(claim: ClaimedRun): Promise<void> {
   let chatId: string | null = null;
   let outcome: RunOutcome;
@@ -153,13 +195,14 @@ export async function runScheduledTask(claim: ClaimedRun): Promise<void> {
       setRunChat(claim.runId, id);
     });
   } catch (error) {
+    noteErrorKind("scheduled", "a run failed", error, { runId: claim.runId });
     console.error("[scheduled-tasks] run failed", error);
     outcome = { status: "error", error: errorText(error) };
   }
   try {
     finishRun(claim.runId, outcome);
   } catch (error) {
-    console.error("[scheduled-tasks] could not record a run", error);
+    noteError("scheduled", "recording a run failed", error, { runId: claim.runId });
     return;
   }
   if (outcome.status === "error") {
@@ -169,8 +212,8 @@ export async function runScheduledTask(claim: ClaimedRun): Promise<void> {
       chatId,
       taskName: claim.task.name,
       error: outcome.error ?? "The run failed.",
-    }).catch(() =>
-      console.error("[push] Could not send scheduled task notification."),
+    }).catch((error) =>
+      noteErrorKind("push", "sending a scheduled task notification failed", error, { runId: claim.runId }),
     );
   }
 }

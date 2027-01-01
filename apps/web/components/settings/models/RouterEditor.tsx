@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowLeft, ArrowUp, Plus, X } from "lucide-react";
 import { DEFAULT_MODEL_ROUTER_THRESHOLD } from "@overtchat/shared/admin-settings";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -80,6 +81,22 @@ function draftFrom(existing: AdminModelConfig | undefined): RouterDraft {
   };
 }
 
+/**
+ * The form that adds or edits a router, which looks like a model in the chat
+ * and sends each message to one of several.
+ *
+ * @remarks
+ * A router decides in this order, and the form follows it: patterns, which are
+ * regular expressions, then conditions in plain words, which a model scores,
+ * and then the default. The fields for scoring are only there with at least one
+ * condition.
+ *
+ * The draft is read once, when the form opens. Each rule in it has a key of its
+ * own, since two rules can have the same text and rows can move. The limit for
+ * the score is kept as text, so that it can be empty or half typed.
+ *
+ * @param props.routerId - The router to edit; left out for a new one.
+ */
 export function RouterEditor({ routerId }: { routerId?: string }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -105,6 +122,14 @@ export function RouterEditor({ routerId }: { routerId?: string }) {
     setDraft((current) => ({ ...current, [kind]: update(current[kind]) }));
   }
 
+  /**
+   * Checks the form, saves the router and returns to the list of models.
+   *
+   * Rows left completely empty are dropped; a row with only a text or only a
+   * model is refused. The first problem is shown. Without conditions the
+   * scoring is saved as null, even if a model for it was chosen before. A
+   * failure is noted without the rules and shown in the form.
+   */
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setSaveError("");
@@ -179,6 +204,7 @@ export function RouterEditor({ routerId }: { routerId?: string }) {
       }
       void navigate({ to: "/settings/models" });
     } catch (error) {
+      noteErrorKind("models", "saving a router failed", error);
       setSaveError(getErrorMessage(error, t("models.router.saveFailed")));
     }
   }

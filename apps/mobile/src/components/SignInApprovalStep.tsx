@@ -9,9 +9,15 @@ import {
   waitForSignInApproval,
   type SignInApprovalState,
 } from "@overtchat/shared";
+import { noteErrorKind } from "@/lib/noteFailures";
 import { getAuthClient } from "@/lib/auth/client";
 import { useTheme } from "@/lib/theme";
 
+/**
+ * What the step shows: the request is on its way, the number to pick on the
+ * other device, the short wait after an approval, or why it ended. The number
+ * stays while verifying, so that nothing jumps.
+ */
 type ApprovalView =
   | { step: "sending" }
   | { step: "waiting"; number: number }
@@ -21,6 +27,26 @@ type ApprovalView =
 /**
  * Asks the user's signed-in devices to approve this sign-in, shows the number
  * to pick there, and finishes signing in once one of them does.
+ *
+ * One effect does the whole exchange, once for each `attempt`:
+ *
+ * 1. It asks the server to notify the devices. If the pending sign-in has
+ *    ended, the person starts again with the password. If the server can't do
+ *    it for another reason, the caller falls back to a code.
+ * 2. It waits for the answer. The server holds each question open for a while,
+ *    and every answer that says "pending" brings the number to show.
+ * 3. An approval brings a code, which finishes the sign-in as if it had been
+ *    typed. If the sign-in has ended just then, the person starts again with
+ *    the password here too.
+ *
+ * Any other end is shown with a button that starts a new attempt. An unexpected
+ * error, such as a lost connection, is noted and shown the same way. Leaving
+ * the screen aborts the requests, and nothing is noted or shown afterwards.
+ *
+ * The three callbacks are read through effect events: a caller that passes new
+ * functions on every drawing must not cause a second request to the devices.
+ *
+ * @param onApproved - Called when the person is signed in.
  */
 export function SignInApprovalStep({
   onApproved,
@@ -94,8 +120,9 @@ export function SignInApprovalStep({
     // Start on the next tick: a mount that is immediately undone must not
     // notify the user's devices.
     const start = setTimeout(() => {
-      run().catch(() => {
+      run().catch((error) => {
         if (signal.aborted) return;
+        noteErrorKind("sign-in", "could not wait for an approval", error);
         setView({
           step: "ended",
           message: i18n.t("auth.twoFactor.approval.networkError"),

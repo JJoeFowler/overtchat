@@ -20,6 +20,7 @@ import { PersonalizationProfile } from "@/components/personalization/Personaliza
 import { usePersonalization } from "@/lib/queries/personalization";
 import { getServerUrl } from "@/lib/server-url";
 import { useTheme } from "@/lib/theme";
+import { noteLinkFailed } from "@/lib/noteFailures";
 
 export default function PersonalizationScreen() {
   const { colors, fonts } = useTheme();
@@ -211,10 +212,17 @@ function LoadError({
   );
 }
 
+/**
+ * Opens a page of the server in the browser, for what the phone can't change
+ * itself. Without a server it does nothing. A failure is noted without the
+ * address; the person isn't told.
+ *
+ * @param path - The page, from the slash after the server's address on.
+ */
 function openOnWeb(path: string) {
   const serverUrl = getServerUrl();
   if (!serverUrl) return;
-  Linking.openURL(`${serverUrl.replace(/\/$/, "")}${path}`).catch(() => {});
+  Linking.openURL(`${serverUrl.replace(/\/$/, "")}${path}`).catch(noteLinkFailed("personalization"));
 }
 
 const styles = StyleSheet.create({

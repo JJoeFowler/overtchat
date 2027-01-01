@@ -6,6 +6,7 @@ import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { Menu } from "@base-ui/react/menu";
 import { Trans, useTranslation } from "react-i18next";
 import { MoreHorizontal, Palette, Pencil, Trash2 } from "lucide-react";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { getErrorMessage } from "@/lib/errors";
@@ -81,6 +82,18 @@ export function ProjectHome({
   );
 }
 
+/**
+ * The top of a project's page: its icon and name, which can both be clicked to
+ * change them, and a menu with the same actions and deleting.
+ *
+ * @remarks
+ * Renaming replaces the name with a text field. Enter and leaving the field
+ * save, Escape cancels, and an empty or unchanged name saves nothing. The field
+ * starts with the current name each time, since that can have changed
+ * elsewhere. Deleting asks first, and the dialog can't be closed while it runs.
+ *
+ * @param props.project - The project to show.
+ */
 function ProjectTitle({ project }: { project: ProjectListItem }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -114,6 +127,10 @@ function ProjectTitle({ project }: { project: ProjectListItem }) {
     );
   }
 
+  /**
+   * Deletes the project and leaves its page, which no longer exists. A failure
+   * is noted and shown in the dialog, which stays open.
+   */
   async function confirmDelete() {
     setDeleteError("");
     try {
@@ -125,6 +142,7 @@ function ProjectTitle({ project }: { project: ProjectListItem }) {
       });
       void navigate({ to: "/" });
     } catch (err) {
+      noteErrorKind("projects", "deleting a project failed", err, { projectId: project.id });
       setDeleteError(getErrorMessage(err, t("projects.errors.deleteFallback")));
     }
   }

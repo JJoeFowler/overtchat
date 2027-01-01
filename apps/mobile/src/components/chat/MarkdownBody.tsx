@@ -18,6 +18,7 @@ import {
 } from "@/lib/chat/citations";
 import { separateFileLinks } from "@/lib/chat/code-file-links";
 import { holdTrailingDollar } from "@/lib/chat/streaming-math";
+import { noteLinkFailed } from "@/lib/noteFailures";
 import { CodeExecutionFiles, useSaveFile } from "./CodeExecutionFiles";
 
 const NO_FILES: ReadonlyMap<string, CodeExecutionFile> = new Map();
@@ -36,6 +37,20 @@ type Variant = "body" | "thinking";
 /**
  * Markdown drawn by the platform's own text views, so a long reply or code
  * block is laid out natively and an update changes only what it appended.
+ *
+ * Links are of two kinds. One that names a file made by a run saves that file,
+ * and does nothing if no run returned such a file. Any other opens outside the
+ * app, and a failure of that is noted without the address, which can come from
+ * a private chat.
+ *
+ * Before drawing, citations become links to their sources. While a reply is
+ * being written, a dollar sign at the very end is held back, since it could be
+ * the start of a formula.
+ *
+ * @param text - The Markdown.
+ * @param variant - "thinking" is smaller and never has formulas.
+ * @param sourceLookup - The sources that citations point to. Without it, they
+ *   stay as they are.
  */
 export const MarkdownBody = memo(function MarkdownBody({
   text,
@@ -87,7 +102,7 @@ export const MarkdownBody = memo(function MarkdownBody({
         if (file) void save(file);
         return;
       }
-      Linking.openURL(linkTarget(url)).catch(() => {});
+      Linking.openURL(linkTarget(url)).catch(noteLinkFailed("message"));
     },
     [codeFiles, save],
   );

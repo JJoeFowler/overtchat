@@ -8,6 +8,7 @@ import { authFetch, getApiBase } from "@/lib/api";
 import type { AttachmentCategory } from "@/lib/chat/attachments";
 import { useTheme } from "@/lib/theme";
 import { toastError, toastSuccess } from "@/lib/toast";
+import { noteErrorKind } from "@/lib/noteFailures";
 import { AttachmentChip } from "./AttachmentChip";
 
 function categoryOf(file: CodeExecutionFile): AttachmentCategory {
@@ -25,6 +26,13 @@ function categoryOf(file: CodeExecutionFile): AttachmentCategory {
  * Downloads a run's file and writes it to a folder the user picks, reporting
  * the outcome. Outside the hook because the React Compiler leaves a hook
  * holding try/catch with a throw unoptimized.
+ *
+ * Closing the folder picker comes as an error with "cancel" in its text, and is
+ * passed over. Any other failure is noted with the file's size, and shown. The
+ * file's name stays out of the notes.
+ *
+ * @param file - The file, as the run's result names it.
+ * @returns A promise that ends when the outcome is shown. It never throws.
  */
 async function saveFile(file: CodeExecutionFile) {
   try {
@@ -36,8 +44,10 @@ async function saveFile(file: CodeExecutionFile) {
     directory.createFile(file.name, file.mediaType).writeSync(bytes);
     toastSuccess(i18n.t("chat.mobile.files.saved"));
   } catch (error) {
-    if (!(error instanceof Error && /cancel/i.test(error.message)))
+    if (!(error instanceof Error && /cancel/i.test(error.message))) {
+      noteErrorKind("files", "could not save a file from a run", error, { size: file.size });
       toastError(i18n.t("chat.mobile.files.saveFailed"), error);
+    }
   }
 }
 

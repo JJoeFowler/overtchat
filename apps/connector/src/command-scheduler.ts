@@ -1,3 +1,4 @@
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import type { HostConnectorCommand } from "@overtchat/agent-bridge";
 
 export type ConnectorCommandLane = "session" | "workspace" | "git";
@@ -128,7 +129,10 @@ export class ConnectorCommandScheduler {
   enqueue(command: Extract<HostConnectorCommand, { type: "request" }>): void {
     if (this.closed) return;
     if (isConnectorCommandDetached(command)) {
-      void this.handle(command).catch(() => {});
+      // A command that fails is answered with its error. This is a failure of the
+      // answer, so the server hears nothing.
+      void this.handle(command).catch((error) =>
+        noteErrorKind("agents", "a command got no answer", error, { command: command.request.type }));
       return;
     }
     const lane = this.lanes[connectorCommandLane(command)];
@@ -168,7 +172,10 @@ export class ConnectorCommandScheduler {
       lane.running += 1;
       void this.handle(scheduled.command).then(
         () => this.finished(lane),
-        () => this.finished(lane),
+        (error) => {
+          noteErrorKind("agents", "a command got no answer", error, { command: scheduled.command.request.type });
+          this.finished(lane);
+        },
       );
     }
   }

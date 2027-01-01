@@ -1,4 +1,5 @@
 import "@/polyfills";
+import "@/lib/startDiagnostics";
 import "@/lib/notifications/client";
 
 import * as Sentry from "@sentry/react-native";
@@ -34,6 +35,7 @@ import {
   Roboto_600SemiBold,
 } from "@expo-google-fonts/roboto";
 import { getChatQueueStore } from "@overtchat/shared";
+import { noteError } from "@overtchat/shared/diagnostics";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { isRunningInExpoGo } from "expo";
 import { setAudioModeAsync } from "expo-audio";
@@ -119,12 +121,14 @@ function RootLayout() {
 
   useEffect(() => {
     setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(
-      () => {},
+      (error) => noteError("app", "could not set up sound", error),
     );
   }, []);
 
   useEffect(() => {
-    SystemUI.setBackgroundColorAsync(colors.background).catch(() => {});
+    SystemUI.setBackgroundColorAsync(colors.background).catch((error) =>
+      noteError("app", "could not set the background color", error),
+    );
   }, [colors.background]);
 
   if (!loaded && !error) return null;

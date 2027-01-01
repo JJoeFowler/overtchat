@@ -25,6 +25,8 @@ import {
   twoFactorErrorMessage,
   twoFactorSignInExpired,
 } from "@overtchat/shared";
+import { note, noteError } from "@overtchat/shared/diagnostics";
+import { noteErrorKind } from "@/lib/noteFailures";
 import { SignInApprovalStep } from "@/components/SignInApprovalStep";
 import { getAuthClient } from "@/lib/auth/client";
 import { signInWithProvider } from "@/lib/auth/providerSignIn";
@@ -39,23 +41,51 @@ type CodeStep = "approval" | "totp" | "backup";
 /** How this app last finished two-factor, so returning users start there. */
 const METHOD_KEY = "overtchat.twoFactorMethod";
 
+/**
+ * How the second step of the last sign-in on this phone was done, to begin with
+ * the same one. Backup codes were saved as the authenticator app. If the phone
+ * can't read it, that is noted, and the sign-in begins with its default.
+ *
+ * @returns The method, or null if there is none or it can't be read.
+ */
 function lastMethod(): CodeStep | null {
   try {
     const value = SecureStore.getItem(METHOD_KEY);
     return value === "approval" || value === "totp" ? value : null;
-  } catch {
+  } catch (error) {
+    noteError("sign-in", "could not read the last two-factor method", error);
     return null;
   }
 }
 
+/**
+ * Saves how the second step was done. A backup code counts as the authenticator
+ * app, so the next sign-in never begins by asking for one. If the phone can't
+ * save it, that is noted, and the sign-in goes on.
+ *
+ * @param step - The step that just succeeded.
+ */
 function rememberMethod(step: CodeStep) {
   try {
     SecureStore.setItem(METHOD_KEY, step === "approval" ? "approval" : "totp");
-  } catch {
+  } catch (error) {
+    noteError("sign-in", "could not save the two-factor method", error);
     // The next sign-in starts with the default.
   }
 }
 
+/**
+ * The sign-in screen: with a password, through the sign-in provider of the
+ * server's owner, or both, as the server allows. For accounts with two-factor
+ * it then asks for a code, a backup code, or an approval on another device.
+ *
+ * `codeStep` is the second step that is shown, or null while the first one is.
+ * If the server can't say which ways it allows, the password form is shown.
+ *
+ * Every unexpected failure is noted without the address or the password and
+ * shown on the form. A password or code that the server refuses is shown and
+ * not noted, as that is an ordinary answer.
+ */
 export default function LoginScreen() {
   const { colors, radii, fonts } = useTheme();
   const { t } = useTranslation();
@@ -84,6 +114,12 @@ export default function LoginScreen() {
   // Why approval couldn't be used, shown on the code step.
   const [notice, setNotice] = useState("");
 
+  /**
+   * Signs in with the address and the password. If the account needs a second
+   * step, the screen changes to it: to the approval, if the server can ask
+   * other devices and the person didn't use a code last time, or else to the
+   * code.
+   */
   async function onSubmit() {
     if (submitting) return;
     setSubmitting(true);
@@ -110,12 +146,18 @@ export default function LoginScreen() {
       }
       await session.refetch();
     } catch (err) {
+      noteErrorKind("sign-in", "could not sign in with a password", err);
       setError(err instanceof Error ? err.message : t("auth.login.failed"));
     } finally {
       setSubmitting(false);
     }
   }
 
+  /**
+   * Signs in through the provider's page in the browser. A person who closes
+   * that page has changed their mind, which is neither noted nor shown. Any
+   * other refusal is noted with its code and shown.
+   */
   async function onProviderSignIn() {
     if (submitting || !serverUrl || !sso) return;
     setSubmitting(true);
@@ -125,9 +167,11 @@ export default function LoginScreen() {
       const result = await signInWithProvider(serverUrl, providerSignInDevice);
       if (result.ok) await session.refetch();
       else if (!signInCancelled(result.error)) {
+        note("sign-in", "the provider sign-in failed", { code: result.error });
         setError(ssoErrorMessage(result.error, sso.name, t));
       }
     } catch (err) {
+      noteErrorKind("sign-in", "could not sign in with the provider", err);
       setError(err instanceof Error ? err.message : t("auth.login.failed"));
     } finally {
       setSubmitting(false);
@@ -135,6 +179,10 @@ export default function LoginScreen() {
     }
   }
 
+  /**
+   * Goes back to the password, because the pending sign-in has ended, and says
+   * why. The address stays in its field.
+   */
   function restart(message: string) {
     setCodeStep(null);
     setPassword("");
@@ -146,6 +194,11 @@ export default function LoginScreen() {
     await session.refetch();
   }
 
+  /**
+   * Checks the code or the backup code. If the pending sign-in has ended
+   * meanwhile, the person starts again with the password. Spaces inside an
+   * authenticator's code are taken out, since those apps show them.
+   */
   async function onVerify() {
     if (submitting || !codeStep || codeStep === "approval") return;
     setSubmitting(true);
@@ -166,6 +219,7 @@ export default function LoginScreen() {
       rememberMethod(codeStep);
       await session.refetch();
     } catch (err) {
+      noteErrorKind("sign-in", "could not check the code", err);
       setError(err instanceof Error ? err.message : t("auth.mobile.login.verifyFailed"));
     } finally {
       setSubmitting(false);

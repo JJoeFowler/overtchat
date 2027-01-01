@@ -20,6 +20,7 @@ import type {
   AgentWorkspaceGitSwitchTarget,
 } from "@overtchat/agent-bridge";
 import { formatUpdatedAt } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { useFormatLocale } from "@/components/I18nProvider";
 import { NewAgentWorktreeDialog } from "@/components/agents/NewAgentWorktreeDialog";
 import { Input } from "@/components/ui/input";
@@ -64,6 +65,31 @@ function switchedDescription(
   return notes.length ? notes.join(" ") : undefined;
 }
 
+/**
+ * Shows the workspace's Git branch and switches to another one, creates a
+ * branch, or starts a worktree.
+ *
+ * @remarks
+ * The branches are fetched only while the menu is open, because it can be a
+ * long list from another computer. The search filters by the shown name. A
+ * search text that is no local branch's exact name is also offered as a new
+ * branch.
+ *
+ * Switching changes the files under a working agent, so switching to and
+ * creating a branch are off while a turn runs. The server checks again, since a
+ * turn can start in between. A new worktree isn't off, because it leaves this
+ * folder alone. The current branch, and one that is checked out in another
+ * worktree, can't be chosen; Git doesn't allow the same branch twice.
+ *
+ * A new branch starts at the current commit and keeps uncommitted changes. To
+ * switch to an existing one with such changes, the server first answers only
+ * with their number. The menu then changes into a question: stash them and
+ * switch, or cancel. `stashPrompt` holds the branch that was asked for, so that
+ * the second try is the same one.
+ *
+ * The menu can't be closed while a switch is running, because the answer can be
+ * the question about uncommitted changes.
+ */
 export function AgentBranchPicker({
   provider,
   workspaceId,
@@ -118,6 +144,19 @@ export function AgentBranchPicker({
     }
   }
 
+  /**
+   * Switches to a branch, and handles the three possible answers.
+   *
+   * Uncommitted changes turn the menu into the stash question and leave it
+   * open. A working agent closes the menu with an error. A success closes it
+   * and says what happened to stashed changes. If the request itself fails,
+   * that is noted and shown, and the menu stays open for another try.
+   *
+   * @param target - The local, remote or new branch to switch to.
+   * @param label - Its name for the question and the messages.
+   * @param stash - Whether uncommitted changes may be put aside first. False on
+   *   the first try, so that nothing is moved without asking.
+   */
   async function select(
     target: AgentWorkspaceGitSwitchTarget,
     label: string,
@@ -144,6 +183,7 @@ export function AgentBranchPicker({
         description: switchedDescription(result, branch, t),
       });
     } catch (error) {
+      noteErrorKind("agents", "switching the branch failed", error);
       toast.error({
         title: t("agents.branch.switchErrorTitle"),
         description: error instanceof Error ? error.message : String(error),

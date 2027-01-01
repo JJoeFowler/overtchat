@@ -5,6 +5,7 @@ import { File as FsFile } from "expo-file-system";
 import { fetch as expoFetch } from "expo/fetch";
 import { getAuthClient } from "@/lib/auth/client";
 import { getServerUrl } from "@/lib/server-url";
+import { noteAnswer, noteNoAnswer } from "@/lib/noteFailures";
 
 const CLIENT = `mobile/${Constants.expoConfig?.version ?? "unknown"}`;
 
@@ -38,7 +39,16 @@ export async function authFetch(
   }
   // Better Auth owns the cookie in SecureStore. Letting NSURLSession also add
   // cookies from its shared jar can send duplicate (and stale) session tokens.
-  return expoFetch(input, { ...init, credentials: "omit", headers });
+  const address = typeof input === "string" ? input : "url" in input ? input.url : String(input);
+  const method = init.method ?? "GET";
+  try {
+    const response = await expoFetch(input, { ...init, credentials: "omit", headers });
+    noteAnswer(address, method, response.status);
+    return response;
+  } catch (error) {
+    if (!init.signal?.aborted) noteNoAnswer(address, method, error);
+    throw error;
+  }
 }
 
 export type UploadCategory = "image" | "document" | "text" | "spreadsheet";

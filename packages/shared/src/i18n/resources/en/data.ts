@@ -36,6 +36,15 @@ export const data = {
     unshare: "Unshare",
     empty: "No shared chats.",
   },
+  errorLog: {
+    title: "Error log",
+    description:
+      "When something goes wrong, OvertChat writes it down on your server. This applies to everyone who uses the server.",
+    fullErrors: "Keep full error messages",
+    fullErrorsDescription:
+      "Shows more about the cause, but can include text from chats and file names. Passwords and keys are left out as far as they can be recognized.",
+    failed: "The setting could not be loaded or saved.",
+  },
   mobile: {
     export: {
       description:

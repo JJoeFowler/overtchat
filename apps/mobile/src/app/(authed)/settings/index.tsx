@@ -13,7 +13,17 @@ import {
   useAction,
 } from "@/components/settings/SettingsUI";
 import { useThemePref } from "@/lib/appearance";
+import { noteErrorKind } from "@/lib/noteFailures";
 
+/**
+ * The first page of the settings, with a row for each of the others. The rows
+ * for the server's administration appear only for administrators.
+ *
+ * Signing out first turns off this phone's notifications, as long as the
+ * session still allows it. If that fails, it is noted and the sign-out goes on:
+ * a person who wants to leave must be able to, even if the server doesn't
+ * answer that request. Only if signing out itself fails is an error shown.
+ */
 export default function SettingsIndex() {
   const { t } = useTranslation();
   const session = getAuthClient().useSession();
@@ -149,7 +159,9 @@ export default function SettingsIndex() {
                 .then((cookie) =>
                   revokeNotifications({ server, userId: user?.id ?? "", cookie }),
                 )
-                .catch(() => {});
+                .catch((error) =>
+                  noteErrorKind("notifications", "could not turn off notifications on sign-out", error),
+                );
               const result = await getAuthClient().signOut();
               if (result.error)
                 throw new Error(

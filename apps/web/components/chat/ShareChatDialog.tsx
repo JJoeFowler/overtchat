@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Dialog } from "@base-ui/react/dialog";
 import { Share2, X } from "lucide-react";
 import { writeText } from "clipboard-polyfill";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -42,6 +43,26 @@ export function ShareChatButton({
   );
 }
 
+/**
+ * Shares a chat through a link, updates what the link shows, and ends the
+ * sharing again.
+ *
+ * @remarks
+ * The dialog fetches two things when it opens: the link, if the chat is shared
+ * already, and a preview of what others would see. The link can be made or
+ * updated only once the preview is there, so that the person can see what they
+ * give away. The address is made here from the server's answer.
+ *
+ * Errors of loading the link, of changing it and of copying it share one place
+ * in the dialog. An error of the preview is shown in the preview. "Copied" goes
+ * away with every change, because the link may be another one then.
+ *
+ * The dialog is open for as long as it's mounted; the parent removes it when
+ * `onClose` is called.
+ *
+ * @param props.chatId - The chat to share. It must be saved.
+ * @param props.onClose - Called when the person closes the dialog.
+ */
 export function ShareChatDialog({
   chatId,
   onClose,
@@ -59,12 +80,17 @@ export function ShareChatDialog({
   const url = share ? shareUrl(share) : "";
   const error = change.error || current.error;
 
+  /**
+   * Copies the link. A refusal by the browser is noted and shown in the dialog,
+   * where the link can still be selected by hand.
+   */
   async function copy() {
     try {
       await writeText(url);
       setCopied(true);
       setCopyError("");
-    } catch {
+    } catch (error) {
+      noteErrorKind("clipboard", "copying failed", error);
       setCopyError(t("chat.share.copyError"));
     }
   }

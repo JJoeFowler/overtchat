@@ -12,6 +12,7 @@ import {
 } from "@/lib/queries/personalization";
 import { useTheme } from "@/lib/theme";
 import { toastError, toastSuccess } from "@/lib/toast";
+import { noteErrorKind } from "@/lib/noteFailures";
 import {
   MemoryEditorSheet,
   type MemoryEditorSheetRef,
@@ -21,6 +22,22 @@ import {
   PersonalizationSection,
 } from "./PersonalizationSection";
 
+/**
+ * The list of what the model remembers about the person: how full the memory
+ * is, a search from five entries on, and adding, changing, deleting and
+ * clearing.
+ *
+ * The badge and the bar show whichever is closer to its limit, the bytes or the
+ * number of entries, since either can be the one that stops a new memory.
+ *
+ * `deleteTarget` is the memory that the question "Delete?" is about. The
+ * question appears one frame after it is set, so that it is never asked about
+ * the one before. Deleting and clearing can't run twice at once. Their failures
+ * are noted without any content and shown.
+ *
+ * @param memories - All memories, as the server sent them.
+ * @param usage - How much of the room they take, and the limits.
+ */
 export function MemoryManager({
   memories,
   usage,
@@ -66,7 +83,10 @@ export function MemoryManager({
         toastSuccess(t("personalization.memories.deleteDialog.deletedToast"));
         setDeleteTarget(null);
       },
-      onError: (error) => toastError(t("personalization.mobile.memories.deleteError"), error),
+      onError: (error) => {
+        noteErrorKind("personalization", "could not delete a memory", error);
+        toastError(t("personalization.mobile.memories.deleteError"), error);
+      },
     });
   }
 
@@ -74,7 +94,10 @@ export function MemoryManager({
     if (clearMemories.isPending) return;
     clearMemories.mutate(undefined, {
       onSuccess: () => toastSuccess(t("personalization.memories.clearedToast")),
-      onError: (error) => toastError(t("personalization.mobile.memories.clearError"), error),
+      onError: (error) => {
+        noteErrorKind("personalization", "could not clear the memories", error);
+        toastError(t("personalization.mobile.memories.clearError"), error);
+      },
     });
   }
 

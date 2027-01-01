@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CodeBlock, Streamdown } from "streamdown";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { useMarkdownLabels } from "@/lib/chat/useMarkdownLabels";
 import { Code, Download, Eye, Loader2, X } from "lucide-react";
 import type { PanelFile } from "@overtchat/shared";
@@ -146,6 +147,23 @@ function FileBody({
   }
 }
 
+/**
+ * Loads a text file and shows it as plain text, a table, formatted Markdown or
+ * an HTML page.
+ *
+ * @remarks
+ * The size is checked again after loading, because not every file comes with
+ * one, and a very long text would freeze the page. Too large, failed and still
+ * loading each have their own message.
+ *
+ * Another file stops the running request. That stop arrives as an error too,
+ * but `noteErrorKind` leaves such errors out, and it doesn't show, because
+ * nothing went wrong.
+ *
+ * @param props.file - The file, with its address on the server.
+ * @param props.preview - How this kind of file is shown.
+ * @param props.source - Show the text as it is, not formatted.
+ */
 function TextFile({
   file,
   preview,
@@ -175,7 +193,8 @@ function TextFile({
           blob.size > MAX_TEXT_PREVIEW_BYTES ? { tooLarge: true } : { text: await blob.text() },
         ),
       )
-      .catch(() => {
+      .catch((error) => {
+        noteErrorKind("uploads", "loading a file preview failed", error);
         if (!controller.signal.aborted) setLoaded({ failed: true });
       });
     return () => controller.abort();

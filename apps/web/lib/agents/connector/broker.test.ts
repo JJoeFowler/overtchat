@@ -25,6 +25,9 @@ vi.mock("@/lib/db/agentConnections", () => ({
 }));
 
 import { HostConnectorBroker } from "./broker";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const session: AgentDaemonSessionDescriptor = {
   connectionId: "connection",
@@ -728,7 +731,15 @@ describe("host connector daemon broker", () => {
     expect(secondCommands[0]?.type).toBe("sync");
   });
 
+  /**
+   * A command is sent again when its connector reconnects. If that send fails
+   * too, the person must get an answer, and the command must not be sent later,
+   * after the person was told that it failed. The note is the only sign that
+   * the new connection was broken from the start.
+   */
   it("rejects and removes a replay when the replacement send fails", async () => {
+    // Arrange: both connections keep a command log, because only then is a
+    // command sent again at all. The first one never answers.
     const firstCommands: HostConnectorCommand[] = [];
     const secondCommands: HostConnectorCommand[] = [];
     const thirdCommands: HostConnectorCommand[] = [];
@@ -750,9 +761,13 @@ describe("host connector daemon broker", () => {
         clientMessageId: "message-1",
       },
     });
+    // The expectation is attached now, because the rejection comes while the
+    // connector registers.
     const replayFailure = new Error("replacement send failed");
     const rejected = expect(pending).rejects.toBe(replayFailure);
 
+    // Act: the connector connects again, and its new connection takes the
+    // greeting but fails on the first request.
     broker.register(
       "connector",
       [],
@@ -763,6 +778,10 @@ describe("host connector daemon broker", () => {
       ["command-wal-v1"],
     );
 
+    // Assert: the caller gets that very error. The second connection was tried
+    // once, and a third one gets only the greeting, so the command is gone from
+    // the list. The note names the connector and the kind of request, but not
+    // the command's text.
     await rejected;
     expect(secondCommands.map((command) => command.type)).toEqual([
       "sync",
@@ -771,6 +790,9 @@ describe("host connector daemon broker", () => {
     broker.register("connector", [], (command) => thirdCommands.push(command));
     expect(thirdCommands).toHaveLength(1);
     expect(thirdCommands[0]?.type).toBe("sync");
+    expectNote(notes, "agents", "sending to the connector again failed", {
+      connectorId: "connector", request: "session_command", error: "Error: replacement send failed",
+    });
   });
 
   it("acknowledges duplicate transport events without applying them twice", async () => {
@@ -1335,7 +1357,14 @@ describe("host connector daemon broker", () => {
     ).toEqual([true, undefined]);
   });
 
+  /**
+   * A page whose stream can't be continued must be told, or it would wait for
+   * events that never come and look as if the agent had stopped. The connector
+   * sent the reason, so the note may keep only its kind.
+   */
   it("disconnects a browser stream when connector resubscription fails", async () => {
+    // Arrange: a stream that has started properly and has a position, since one
+    // that never started is handled elsewhere.
     const commands: HostConnectorCommand[] = [];
     const disconnect = vi.fn();
     const broker = new HostConnectorBroker(1_000);
@@ -1371,6 +1400,8 @@ describe("host connector daemon broker", () => {
       }),
     ]);
     await subscribed;
+    // Act: the connector goes and comes back within the grace period, is asked
+    // to continue from position 1, and refuses.
     unregister();
 
     broker.register(
@@ -1415,6 +1446,9 @@ describe("host connector daemon broker", () => {
     ]);
 
     await vi.waitFor(() =>
+      // Assert: the page is disconnected with the connector's reason, and the
+      // connector is told to forget the stream. The note has both ids and,
+      // instead of the reason, the error's name.
       expect(disconnect).toHaveBeenCalledWith(
         expect.objectContaining({ message: "could not restore subscription" }),
       ),
@@ -1428,6 +1462,9 @@ describe("host connector daemon broker", () => {
         },
       }),
     );
+    expectNote(notes, "agents", "following a session again failed", {
+      connectorId: "connector", sessionId: "session", error: "HostConnectorRequestError",
+    });
   });
 });
 

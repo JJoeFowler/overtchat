@@ -17,6 +17,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { ChatKind, ProjectColorId } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { cn } from "@/lib/utils";
 import { groupByDate } from "@/lib/dateGroups";
 import {
@@ -111,6 +112,36 @@ export function SidebarChatList({
   );
 }
 
+/**
+ * One chat in the sidebar: its link, its markers, and everything that can be
+ * done with it (pin, rename, move to a project, export, delete).
+ *
+ * @remarks **Markers:** a calendar for a chat that a scheduled task started, a
+ *   spinner while a reply is being written, and a dot for something unseen. The
+ *   dot is hidden for the open chat, which is being read right now, and while a
+ *   reply is being written, where the spinner says more.
+ *
+ * **Title:** a title that arrives while the row is on screen is revealed with
+ * an animation, but one that was there from the start isn't. That's why the row
+ * remembers whether it began without a title.
+ *
+ * **Renaming** replaces the row with a text field. Enter and leaving the field
+ * save, Escape cancels, and an empty or unchanged title saves nothing.
+ *
+ * **Pinning** moves the row to another list, so React removes this element and
+ * draws a new one. See `togglePin` for how the keyboard focus survives that.
+ *
+ * Rename and move send the change and only report a failure. Deleting asks
+ * first and keeps its dialog open until the server has answered.
+ *
+ * @param props.chat - The chat to show.
+ * @param props.projects - The projects it can be moved to.
+ * @param props.currentProjectId - The project it's in now, or null. That choice
+ *   is off in the menu.
+ * @param props.generating - Whether a reply is being written in it.
+ * @param props.pinningSupported - False for a server too old to pin chats; then
+ *   there is no pin and the row needs less room for its buttons.
+ */
 export function SidebarItem({
   chat,
   projects,
@@ -151,6 +182,23 @@ export function SidebarItem({
     setRevealNextTitle(false);
   }, []);
 
+  /**
+   * Pins the chat, or unpins a pinned one, without losing the keyboard focus.
+   *
+   * Pinning moves the chat between two lists, which destroys the focused
+   * element. So a request to restore the focus is left in the sidebar's shared
+   * ref before the server is asked, and the sidebar carries it out once the new
+   * row exists. It has to be there beforehand, because the lists can change
+   * before this call returns.
+   *
+   * If the server refuses, the row stays where it was. The request is
+   * withdrawn, but only if it is still this one and not a newer one from
+   * another row. The focus goes back to this row's link if it was lost. Then
+   * the failure is noted and shown.
+   *
+   * @param fromMenu - True from the row's menu. The menu would otherwise put
+   *   the focus back on its own button, which no longer exists by then.
+   */
   async function togglePin(fromMenu = false) {
     const row = rowRef.current;
     const sidebar = row?.closest("aside");
@@ -168,6 +216,7 @@ export function SidebarItem({
     try {
       await pinMut.mutateAsync({ id: chat.id, pinned: !chat.pinned });
     } catch (err) {
+      noteErrorKind("chats", "pinning a chat failed", err, { chatId: chat.id });
       pinFromMenuRef.current = false;
       if (pinFocusRef.current === focusRequest) pinFocusRef.current = null;
       if (hadFocus && document.activeElement === document.body) {
@@ -202,6 +251,10 @@ export function SidebarItem({
     setDeleteOpen(true);
   }
 
+  /**
+   * Deletes the chat, and leaves its page if it is the open one. The dialog
+   * closes only after a success; a failure is noted and shown in the dialog.
+   */
   async function confirmDelete() {
     setDeleteError("");
     try {
@@ -210,6 +263,7 @@ export function SidebarItem({
       toast.success(t("sidebar.chat.deletedTitle"));
       if (active) void navigate({ to: "/" });
     } catch (err) {
+      noteErrorKind("chats", "deleting a chat failed", err, { chatId: chat.id });
       setDeleteError(getErrorMessage(err, t("sidebar.chat.deleteErrorFallback")));
     }
   }

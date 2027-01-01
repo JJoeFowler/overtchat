@@ -11,6 +11,7 @@ import {
   isLocalOnlyServer,
   parseMobileServerUrl,
 } from "@overtchat/shared/mobile-connection";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { motionClasses } from "@/lib/motion";
@@ -32,6 +33,24 @@ const storePlatforms = ["ios", "android"] as const;
 const tabClass =
   "flex-1 rounded-md px-3 py-2 text-sm font-medium outline-none data-[active]:bg-background data-[active]:text-foreground data-[active]:shadow-sm focus-visible:ring-2 focus-visible:ring-ring";
 
+/**
+ * Helps a person put the phone app on their phone and connect it to this
+ * server, with a QR code for each of the two steps.
+ *
+ * @remarks
+ * The first tab leads to the app store, for iPhone or Android. The second gives
+ * the server's address, as text to copy and as a code that the phone app scans.
+ * An address that only works on this computer, such as localhost, can't be
+ * reached from a phone, so then there is no code, copying is off, and a hint
+ * explains what kind of address is needed. An address that can't be parsed is
+ * shown as it is, also without a code.
+ *
+ * The dialog is open for as long as it's mounted; the parent removes it when
+ * `onClose` is called.
+ *
+ * @param props.origin - The server's address as this page knows it.
+ * @param props.onClose - Called when the person closes the dialog.
+ */
 export function MobileAppDialog({
   origin,
   onClose,
@@ -46,12 +65,18 @@ export function MobileAppDialog({
   const localOnly = server ? isLocalOnlyServer(server) : false;
   const store = stores[platform];
 
+  /**
+   * Copies the server's address and turns the button into a check mark. Does
+   * nothing without a usable address. If the browser refuses, the failure is
+   * noted and a message asks the person to copy it by hand.
+   */
   async function copyAddress() {
     if (!server) return;
     try {
       await writeText(server);
       setCopied(true);
-    } catch {
+    } catch (error) {
+      noteErrorKind("clipboard", "copying failed", error);
       toast.error({
         title: t("app.mobileAppDialog.copyErrorTitle"),
         description: t("app.mobileAppDialog.copyErrorDescription"),

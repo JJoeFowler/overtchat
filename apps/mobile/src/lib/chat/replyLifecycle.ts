@@ -1,4 +1,5 @@
 import type { ReplyLifecycle } from "@overtchat/shared";
+import { noteError } from "@overtchat/shared/diagnostics";
 import { AppState } from "react-native";
 import * as Network from "expo-network";
 
@@ -16,6 +17,23 @@ function notify() {
   for (const listener of [...listeners]) listener({ reconnect: true });
 }
 
+/**
+ * Starts watching the phone for the two moments at which a connection has to be
+ * made anew, and tells the listeners through `notify`:
+ *
+ * - The app changes between front and background, in either direction. Changes
+ *   among the background states count as none.
+ * - The network returns after it was away. Android also reports changes while
+ *   it stays online, and those are ignored.
+ *
+ * The phone may report nothing until the network changes, so its state is also
+ * asked for once. That answer counts only if nothing was reported in the
+ * meantime, because it could be older. If asking fails, that is noted, and the
+ * reports still work.
+ *
+ * @returns A function that ends the watching. A late answer to the question is
+ *   then ignored.
+ */
 function watch(): () => void {
   let foreground = AppState.currentState === "active";
   const appState = AppState.addEventListener("change", (state) => {
@@ -50,7 +68,7 @@ function watch(): () => void {
     .then((state) => {
       if (!stopped && !heardFromNetwork) online = isOnline(state);
     })
-    .catch(() => undefined);
+    .catch((error) => noteError("network", "could not ask for the network state", error));
 
   return () => {
     stopped = true;

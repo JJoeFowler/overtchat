@@ -1,5 +1,6 @@
 import "server-only";
 import type { CodeExecutionCapability } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 
 /** What the sandbox reports about itself at /healthz. */
 export interface SandboxInfo {
@@ -73,6 +74,18 @@ export function isSandboxInstalled(): boolean {
   return Boolean(sandboxUrl());
 }
 
+/**
+ * Asks the sandbox whether it works and what it can do.
+ *
+ * What is missing in the answer or has another form gets a replacement, because
+ * the sandbox is a separate program that can be older or newer than this
+ * server.
+ *
+ * @returns `not-installed` without an address, `unreachable` with the reason
+ *   when it doesn't answer in time or isn't well, otherwise `available` with
+ *   its programs and limits. Never rejects. A request that failed is noted in
+ *   the log, an answer that says it isn't well is not.
+ */
 async function probe(): Promise<SandboxStatus> {
   const url = sandboxUrl();
   if (!url) return { state: "not-installed" };
@@ -116,6 +129,7 @@ async function probe(): Promise<SandboxStatus> {
       },
     };
   } catch (error) {
+    noteErrorKind("sandbox", "asking whether the sandbox works failed", error);
     return {
       state: "unreachable",
       error: error instanceof Error ? error.message : "The sandbox is unreachable.",
@@ -165,6 +179,22 @@ export async function getCodeExecutionCapability(): Promise<CodeExecutionCapabil
   };
 }
 
+/**
+ * Runs Python code in the sandbox and waits for the result.
+ *
+ * If the sandbox can't be reached or has a fault of its own, its remembered
+ * status is thrown away, so that it is asked again before the next use.
+ *
+ * @param request - The code, the files it may read, and a time limit in
+ *   seconds, if any.
+ * @param signal - Stops the request.
+ * @returns What the code printed and the files it made. Code that fails is a
+ *   result like any other, with its exit code and errors.
+ * @throws {SandboxError} When there is no sandbox, it can't be reached, which
+ *   is noted in the log, it refuses, or its answer can't be read.
+ * @throws {unknown} The signal's reason, when it stopped the request before
+ *   the whole answer was there. That isn't noted.
+ */
 export async function runInSandbox(
   request: { code: string; files: SandboxFile[]; timeoutSeconds?: number },
   signal?: AbortSignal,
@@ -187,6 +217,7 @@ export async function runInSandbox(
     });
   } catch (error) {
     signal?.throwIfAborted();
+    noteErrorKind("sandbox", "reaching the sandbox failed", error);
     invalidateSandboxStatus();
     throw new SandboxError(
       `The code sandbox is unreachable${error instanceof Error ? `: ${error.message}` : "."}`,
@@ -195,6 +226,8 @@ export async function runInSandbox(
   const body = (await response.json().catch(() => null)) as
     | (SandboxRunResult & { error?: string })
     | null;
+  // Stopped while the answer was read: that is no answer, and no failure.
+  signal?.throwIfAborted();
   if (!response.ok || !body) {
     if (response.status >= 500) invalidateSandboxStatus();
     throw new SandboxError(

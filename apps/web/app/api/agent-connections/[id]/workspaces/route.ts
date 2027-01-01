@@ -1,3 +1,6 @@
+/** Adds a folder as a workspace of a saved connection. */
+
+import { noteConnectorError } from "@/lib/agents/connector/note";
 import { auth } from "@/lib/auth/server";
 import {
   connectionErrorMessage,
@@ -16,8 +19,33 @@ import {
   toSessionListItem,
 } from "@/lib/db/agentConnections";
 
+/** Seconds this route may run: a folder check and a listing of its sessions. */
 export const maxDuration = 60;
 
+/**
+ * Attaches a folder to a saved connection, together with the agent sessions
+ * that already exist in it.
+ *
+ * 1. Requires a signed-in administrator who owns the connection (401, 403, 404)
+ *    and a body with a `path` and an optional `name` (400).
+ * 2. Asks the machine to resolve the folder. The resolved path is what gets
+ *    stored, so that two spellings of one folder can't become two workspaces.
+ * 3. Lists the agent's sessions there. The workspace's id is made up
+ *    beforehand, because the connector wants it in the question.
+ * 4. Only then writes the workspace and its sessions. A machine that fails in
+ *    step 2 or 3 therefore leaves nothing half made.
+ *
+ * A failure in steps 2 to 4 is noted in the log with the connection's id. The
+ * database's "UNIQUE constraint failed" means that the folder is attached
+ * already, which is answered as 409 with its own sentence; every other failure
+ * is a 400. If the connection disappeared meanwhile, the answer is a 404
+ * without a note.
+ *
+ * @param req - The request with the JSON body.
+ * @param params - The connection's id from the address.
+ * @returns 201 with the new workspace and its sessions, or one of the errors
+ *   above.
+ */
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -94,6 +122,7 @@ export async function POST(
       { status: 201 },
     );
   } catch (error) {
+    noteConnectorError("adding a workspace failed", error, { connectionId: id });
     const message = connectionErrorMessage(
       error,
       isAgentProviderId(owned.connection.provider)

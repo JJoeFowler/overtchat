@@ -1,11 +1,37 @@
+/** The content of one file of a workspace, for the preview. */
+
+import { noteConnectorError } from "@/lib/agents/connector/note";
 import { auth } from "@/lib/auth/server";
 import { storedConnectionAccessError } from "@/lib/agents/access";
 import { hostConnectorBroker } from "@/lib/agents/connector/broker";
 import { daemonTarget } from "@/lib/agents/connector/descriptors";
 import { getOwnedAgentWorkspace } from "@/lib/db/agentConnections";
 
+/** Seconds this route may run. */
 export const maxDuration = 30;
 
+/**
+ * Reads one file of a workspace.
+ *
+ * It requires a signed-in administrator who owns the workspace (401, 403, 404)
+ * and a `path` in the query (400). A connected connector that can't read files
+ * gets 426 with the request to update it. `images=1` needs a newer connector
+ * still and is checked separately, so that an older one goes on showing text
+ * files. A connector that is offline passes both checks and fails with that
+ * reason.
+ *
+ * The workspace's folder is sent as `root`, and the connector reads the file
+ * relative to it.
+ *
+ * A failure is noted in the log with the workspace's id, and not with the
+ * file's name, unless the administrator chose full error messages, which can
+ * contain it. It is answered as 400 with the error's own words. The answer
+ * isn't cached, since the file can change at any moment.
+ *
+ * @param req - The request; only its headers and query are read.
+ * @param params - The workspace's id from the address.
+ * @returns 200 with `{ file }`, or one of the errors above.
+ */
 export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -66,6 +92,7 @@ export async function GET(
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
+    noteConnectorError("reading a workspace file failed", error, { workspaceId: id });
     return Response.json(
       { error: error instanceof Error ? error.message : String(error) },
       { status: 400 },

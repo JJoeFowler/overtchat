@@ -15,6 +15,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -58,6 +59,26 @@ import { motionClasses } from "@/lib/motion";
 
 const ACTIVE_CHAT_MODEL = "__active-chat-model__";
 
+/**
+ * The settings page with all models and routers: search, order, turn on or off,
+ * edit and delete them, and choose the model for background tasks.
+ *
+ * @remarks
+ * The list comes from the server, and each action fetches it again. Kept here
+ * are only the search, the row whose switch is working, and the model that the
+ * dialog asks about.
+ *
+ * The search looks at the name, the model's id, the address, the provider and
+ * the badges. The badges for tasks, pictures and routers are found in the
+ * page's language, and tasks and pictures also in English. The state is found
+ * only by the English "enabled" or "disabled", and a chat model by "chat".
+ * While something is searched for, the order can't be changed, because the
+ * neighbors on screen aren't the real ones then.
+ *
+ * Pictures and routers can't do background tasks, so they aren't offered for
+ * them. A model that is turned off is offered, with a note that it isn't in the
+ * chats.
+ */
 export function ModelsPanel() {
   const { t } = useTranslation();
   const { data: models = [] } = useAdminModelConfigs();
@@ -75,6 +96,13 @@ export function ModelsPanel() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const taskModel = models.find((model) => model.taskModel) ?? null;
 
+  /**
+   * Moves a model one place up or down, and does nothing at the end of the
+   * list. The complete new order is sent. A failure is noted and shown, and the
+   * list stays as it was.
+   *
+   * @param direction - -1 for up, 1 for down.
+   */
   async function moveModel(id: string, direction: -1 | 1) {
     const modelIds = models.map((model) => model.id);
     const index = modelIds.indexOf(id);
@@ -84,6 +112,7 @@ export function ModelsPanel() {
     try {
       await reorderMut.mutateAsync(modelIds);
     } catch (error) {
+      noteErrorKind("models", "changing the order failed", error);
       toast.error({
         title: getErrorMessage(error, t("models.toast.reorderFailed")),
       });
@@ -113,6 +142,17 @@ export function ModelsPanel() {
     });
   }, [models, query, t]);
 
+  /**
+   * Turns a model or a router on or off.
+   *
+   * The server has no separate call for this: it takes a model's complete
+   * settings, so they are sent as they are, with only this one changed. The
+   * headers and the model's own wording of the built-in instructions are left
+   * out, which the server reads as "unchanged". A router is saved through a
+   * call of its own.
+   *
+   * A failure is noted and shown.
+   */
   async function toggleEnabled(m: AdminModelConfig, next: boolean) {
     setTogglingId(m.id);
     try {
@@ -146,6 +186,7 @@ export function ModelsPanel() {
         },
       });
     } catch (err) {
+      noteErrorKind("models", "turning a model on or off failed", err);
       const message = getErrorMessage(
         err,
         t("models.toast.updateFailedFallback"),
@@ -161,6 +202,10 @@ export function ModelsPanel() {
     }
   }
 
+  /**
+   * Deletes the model or router that the dialog asks about. A failure is noted
+   * and shown in the dialog, which stays open.
+   */
   async function confirmDelete() {
     if (!pendingDelete) return;
     const label = pendingDelete.label;
@@ -175,10 +220,20 @@ export function ModelsPanel() {
         description: label,
       });
     } catch (err) {
+      noteErrorKind("models", "deleting a model failed", err);
       setDeleteError(getErrorMessage(err, t("models.toast.deleteFailed")));
     }
   }
 
+  /**
+   * Chooses the model for background tasks, such as naming chats.
+   *
+   * A select needs a value for each entry, so "the same as in the chat" has a
+   * made-up one, which is sent as null. Choosing the current one again sends
+   * nothing. A failure is noted and shown.
+   *
+   * @param value - A model's id, or the made-up value.
+   */
   async function selectTaskModel(value: string | null) {
     if (!value) return;
     const modelConfigId = value === ACTIVE_CHAT_MODEL ? null : value;
@@ -186,6 +241,7 @@ export function ModelsPanel() {
     try {
       await taskModelMut.mutateAsync(modelConfigId);
     } catch (err) {
+      noteErrorKind("models", "choosing the task model failed", err);
       toast.error({
         title: t("models.toast.taskModelUpdateFailed"),
         description: getErrorMessage(err, t("models.toast.taskModelUnchanged")),

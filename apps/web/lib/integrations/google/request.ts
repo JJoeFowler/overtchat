@@ -1,4 +1,5 @@
 import "server-only";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import {
   discardIntegrationAccessToken,
   getIntegrationAccessToken,
@@ -36,7 +37,30 @@ async function accessToken(
   }
 }
 
-/** Calls one of Google's APIs as the user. A response without a body is `undefined`. */
+/**
+ * Calls one of Google's APIs as the user. A response without a body is
+ * `undefined`.
+ *
+ * A token can become invalid before its time, for example when the person
+ * changes the password. So after the first refusal the token is thrown away and
+ * the request sent once more with a new one. A second refusal is an error.
+ *
+ * A stop by the person is passed on as it is. If Google can't be reached, that
+ * is noted in the log with the service's name, but not with the address, which
+ * can hold what was searched for.
+ *
+ * @param userId - The person whose account is used.
+ * @param service - Which API, and how its errors are worded.
+ * @param url - The full address with its query.
+ * @param options - The method, the body, which is sent as JSON, and a signal to
+ *   stop. It also ends by itself after 20 seconds.
+ * @returns Google's answer. Its form isn't checked.
+ * @throws {IntegrationReconnectError} When the person has to sign in again.
+ * @throws {IntegrationError} When Google can't be reached or refuses, or
+ *   nothing is connected, in words that the person and the model can use.
+ * @throws {unknown} The stop's own reason, or a `SyntaxError` for an answer that
+ *   isn't valid JSON.
+ */
 export async function googleRequest<T>(
   userId: string,
   service: GoogleService,
@@ -70,6 +94,9 @@ export async function googleRequest<T>(
       });
     } catch (error) {
       if (options.signal?.aborted) throw error;
+      noteErrorKind("integrations", "reaching a Google service failed", error, {
+        service: service.integrationId,
+      });
       throw new IntegrationError(
         `Could not reach ${service.name}. Try again.`,
         502,

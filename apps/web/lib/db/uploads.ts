@@ -4,6 +4,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { and, eq, lt, sql } from "drizzle-orm";
 import type { UIMessage, UIMessagePart, UIDataTypes, UITools } from "ai";
+import { noteError } from "@overtchat/shared/diagnostics";
 import { db } from "@/lib/db/client";
 import { messages, uploads, chatShareUploads, projectFiles } from "@/lib/db/schema";
 import { MAX_BYTES_IMAGE } from "@/lib/extract";
@@ -105,7 +106,8 @@ export async function readFetchedImage(
       filename: row.filename,
       mediaType: row.mediaType,
     };
-  } catch {
+  } catch (error) {
+    noteError("uploads", "reading a stored image failed", error, { id });
     return null;
   }
 }

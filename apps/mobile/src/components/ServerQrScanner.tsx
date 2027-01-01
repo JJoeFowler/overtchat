@@ -16,8 +16,35 @@ import {
   isLocalOnlyServer,
   parseMobileServerUrl,
 } from "@overtchat/shared/mobile-connection";
+import { noteError } from "@overtchat/shared/diagnostics";
 import { useTheme } from "@/lib/theme";
 
+/**
+ * A full-screen camera that reads the server's address from a QR code, for
+ * people who would otherwise have to type it.
+ *
+ * How it works:
+ *
+ * 1. It asks for the camera only when the person taps the button. Where the
+ *    phone no longer allows the question, the button opens the system's
+ *    settings instead.
+ * 2. When the app comes back to the front, the permission is read again, since
+ *    it may just have been changed in those settings. While the app is in the
+ *    background the camera is off.
+ * 3. The camera reports the same code many times a second. `consumed` lets only
+ *    the first one through until "Try again" is tapped. It is a ref because the
+ *    next report can come before React has drawn anything.
+ * 4. A code that isn't a server's address, or one that only works on the
+ *    server's own computer, is explained instead of used.
+ *
+ * An error takes the camera's place until the person tries again. A failure to
+ * read or ask for the permission is also noted, one to start the camera is only
+ * shown.
+ *
+ * @param onScan - Gets the address of the server, already cleaned up. Called at
+ *   most once for each try.
+ * @param onClose - Called for the cancel button and for Android's back button.
+ */
 export function ServerQrScanner({
   onScan,
   onClose,
@@ -36,9 +63,10 @@ export function ServerQrScanner({
     const subscription = AppState.addEventListener("change", (state) => {
       setActive(state === "active");
       if (state === "active") {
-        void getPermission().catch(() =>
-          setError(i18n.t("app.mobile.qrScanner.errors.checkPermission")),
-        );
+        void getPermission().catch((cause) => {
+          noteError("server", "could not check the camera permission", cause);
+          setError(i18n.t("app.mobile.qrScanner.errors.checkPermission"));
+        });
       }
     });
     return () => subscription.remove();
@@ -129,11 +157,12 @@ export function ServerQrScanner({
                         permission.canAskAgain
                           ? requestPermission()
                           : Linking.openSettings()
-                      ).catch(() =>
+                      ).catch((cause) => {
+                        noteError("server", "could not ask for the camera", cause);
                         setError(
                           t("app.mobile.qrScanner.errors.openPermissions"),
-                        ),
-                      );
+                        );
+                      });
                     }}
                   >
                     <Text style={textStyle}>

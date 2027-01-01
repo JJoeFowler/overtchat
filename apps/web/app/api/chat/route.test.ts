@@ -261,6 +261,9 @@ vi.mock("@/lib/streams/http", async (importOriginal) => ({
 import { ProviderConfigurationError } from "@/lib/providers/server/errors";
 import { POST } from "./route";
 import { runChat } from "@/lib/chat/run";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const messages = [
   {
@@ -471,6 +474,7 @@ describe("chat route setup boundary", () => {
     expect(mocks.commitChatTurn).not.toHaveBeenCalled();
     expect(mocks.cancelRegister).not.toHaveBeenCalled();
     consoleSpy.mockRestore();
+    expectNote(notes, "chat", "the model configuration was refused", { error: "ProviderConfigurationError" });
   });
 
   it("rejects remote attachments before saving or starting a generation", async () => {
@@ -534,6 +538,7 @@ describe("chat route setup boundary", () => {
     expect(mocks.commitChatTurn).not.toHaveBeenCalled();
     expect(mocks.cancelRegister).not.toHaveBeenCalled();
     consoleSpy.mockRestore();
+    expectNote(notes, "chat", "starting a reply failed", { error: "Error" });
   });
 
   it("gives a turn the MCP servers chosen for its chat", async () => {
@@ -940,6 +945,31 @@ describe("chat route setup boundary", () => {
       error: "stream setup failed",
     });
     consoleSpy.mockRestore();
+    expectNote(notes, "chat", "starting a reply failed", { error: "Error" });
+    expect(JSON.stringify(notes)).not.toContain("stream setup failed");
+  });
+
+  it("notes a reply that could not be saved, and a failure that could not be recorded", async () => {
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    await POST(request());
+    mocks.completeChatStream.mockImplementationOnce(() => { throw new Error("saving Done failed"); });
+    mocks.clearActiveStreamId.mockImplementationOnce(() => { throw new Error("database is locked"); });
+    const onEnd = mocks.uiStreamOptions?.onEnd as (event: unknown) => Promise<void>;
+    await onEnd({
+      isAborted: false,
+      responseMessage: { id: "answer", role: "assistant", parts: [{ type: "text", text: "Done" }] },
+    });
+    const { streamId } = mocks.commitChatTurn.mock.calls[0][0];
+    expect(mocks.cancelUnregister).toHaveBeenCalledWith(streamId);
+    expectNote(notes, "chat", "saving a reply failed", { chatId: "chat", error: "Error" });
+    expectNote(notes, "chat", "clearing the running reply failed", { chatId: "chat", error: "Error: database is locked" });
+    expect(JSON.stringify(notes)).not.toContain("Done");
+
+    mocks.agentStream.mockRejectedValue(new Error("stream setup failed"));
+    mocks.failChatStream.mockImplementationOnce(() => { throw new Error("database is locked"); });
+    expect((await POST(request())).status).toBe(500);
+    expectNote(notes, "chat", "recording a failed reply failed", { chatId: "chat", error: "Error: database is locked" });
+    consoleSpy.mockRestore();
   });
 
   it.each([true, false])(
@@ -1001,6 +1031,8 @@ describe("chat route setup boundary", () => {
           expect(consoleSpy).toHaveBeenCalledWith(
             "[push] Could not send chat notification.",
           );
+        if (status === "rejected")
+          expectNote(notes, "push", "sending a chat notification failed", { chatId: "chat", error: "Error" });
       } finally {
         finishPush();
         consoleSpy.mockRestore();
@@ -1384,6 +1416,7 @@ describe("chat route setup boundary", () => {
     });
     expect(mocks.notifyChatComplete).not.toHaveBeenCalled();
     consoleSpy.mockRestore();
+    expectNote(notes, "chat", "a reply failed", { chatId: "chat", providerId: "custom", error: "Error" });
   });
 
   it("keeps finished document versions when the provider stream later errors", async () => {

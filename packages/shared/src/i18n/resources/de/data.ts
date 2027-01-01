@@ -37,6 +37,15 @@ export const data = {
     unshare: "Freigabe aufheben",
     empty: "Keine geteilten Chats.",
   },
+  errorLog: {
+    title: "Fehlerprotokoll",
+    description:
+      "Wenn etwas schiefgeht, hält OvertChat es auf deinem Server fest. Das gilt für alle, die den Server nutzen.",
+    fullErrors: "Vollständige Fehlermeldungen behalten",
+    fullErrorsDescription:
+      "Verrät mehr über die Ursache, kann aber Text aus Chats und Dateinamen enthalten. Passwörter und Schlüssel werden weggelassen, soweit sie erkennbar sind.",
+    failed: "Die Einstellung konnte nicht geladen oder gespeichert werden.",
+  },
   mobile: {
     export: {
       description:

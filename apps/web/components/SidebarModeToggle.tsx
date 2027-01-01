@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { MessagesSquare, SquareTerminal } from "lucide-react";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { useSidebar } from "@/components/sidebar-context";
 import type { AgentAttentionCounts } from "@/lib/agents/attention";
 import {
@@ -14,6 +15,11 @@ import {
 } from "@/lib/agents/sidebarMode";
 import { cn } from "@/lib/utils";
 
+/**
+ * Which half of the sidebar is shown, and the last page of each half, so that
+ * switching back returns to where the person was. A half that was never visited
+ * has no address.
+ */
 type SidebarModeMemory = {
   mode: SidebarMode;
   href: Partial<Record<SidebarMode, string>>;
@@ -22,6 +28,17 @@ type SidebarModeMemory = {
 // Per tab, so a reload keeps the mode and where each mode was left.
 const MEMORY_KEY = "overtchat:sidebar-mode";
 
+/**
+ * Reads the sidebar's mode and last pages from this tab's session storage.
+ *
+ * Each part is checked on its own, because the stored text may come from
+ * another version: an unknown mode gives the default, and an address that isn't
+ * text is left out while the rest is kept.
+ *
+ * @returns The remembered state, or chats without any address when nothing
+ *   usable is stored. Storage that can't be read, or text that isn't JSON, is
+ *   noted and gives the same default, since the sidebar must always work.
+ */
 function readMemory(): SidebarModeMemory {
   try {
     const value = JSON.parse(window.sessionStorage.getItem(MEMORY_KEY) ?? "null");
@@ -35,7 +52,8 @@ function readMemory(): SidebarModeMemory {
         },
       };
     }
-  } catch {
+  } catch (error) {
+    noteErrorKind("storage", "reading the browser's storage failed", error, { used: "sidebar" });
     // Storage can be unavailable or hold an unrelated value.
   }
   return { mode: "chat", href: {} };
@@ -49,6 +67,18 @@ function sidebarModeMemory(): SidebarModeMemory {
   return memory;
 }
 
+/**
+ * Keeps the current mode, and the page to return to in it.
+ *
+ * The copy in memory is updated first, and storage second, so that switching
+ * keeps working on this page even when storage refuses. That failure is only
+ * noted: its one effect is that a reload forgets the mode.
+ *
+ * @param mode - The mode that is shown now.
+ * @param href - The page to come back to in this mode, or null for a page that
+ *   belongs to neither, such as the settings; then the mode's earlier page
+ *   stays.
+ */
 function rememberSidebarMode(mode: SidebarMode, href: string | null) {
   const current = sidebarModeMemory();
   memory = {
@@ -57,7 +87,8 @@ function rememberSidebarMode(mode: SidebarMode, href: string | null) {
   };
   try {
     window.sessionStorage.setItem(MEMORY_KEY, JSON.stringify(memory));
-  } catch {
+  } catch (error) {
+    noteErrorKind("storage", "writing to the browser's storage failed", error, { used: "sidebar" });
     // The mode still holds for this page load.
   }
 }

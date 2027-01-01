@@ -66,6 +66,7 @@ import { toastError, toastSuccess } from "@/lib/toast";
 import { useSpeech } from "@/lib/useSpeech";
 import { MiniSpeechPlayer } from "@/components/chat/MiniSpeechPlayer";
 import { getAuthClient } from "@/lib/auth/client";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 export default function AgentSessionScreen() {
   const { id, workspace, name } = useLocalSearchParams<{
@@ -76,6 +77,30 @@ export default function AgentSessionScreen() {
   return <AgentSession key={id} id={id} workspace={workspace} name={name} />;
 }
 
+/**
+ * The screen of one agent's conversation. It connects the parts, which are
+ * components of their own: the transcript, the message box, the header's menu,
+ * the settings, and the sheets for usage, context and the agent's questions.
+ *
+ * The session's state comes from `useAgentSession`, first from the copy on the
+ * phone and then live from the server. Commands are possible only while it is
+ * live and may be written to (`ready`), and one at a time. If the screen was
+ * opened by a notification, only the id is known, and the list of sessions
+ * fills in the folder.
+ *
+ * Kept here is what belongs to the open screen: which sheet is open, the last
+ * error, the last notice, and the usage once it was asked for. The draft lives
+ * in `useAgentDraft`, which saves it, so it is still there after the app was
+ * closed. While the agent waits for an answer, the message box is locked, but
+ * Stop isn't. Shortening the context asks first.
+ *
+ * Reading aloud stops when the screen is left. `mounted` keeps a late answer
+ * from changing a screen that is gone.
+ *
+ * @param id - The session.
+ * @param workspace - Its folder's id, if the caller knows it.
+ * @param name - Its folder's name, if the caller knows it.
+ */
 function AgentSession({
   id,
   workspace: workspaceParam,
@@ -133,6 +158,9 @@ function AgentSession({
       mounted.current = false;
     };
   }, []);
+  // A new question from the agent opens its sheet by itself, and an answered
+  // one closes it. If the person closes the sheet, a notice above the box
+  // offers to answer.
   const requestId = snapshot?.pendingInteraction?.id;
   useEffect(() => {
     setInteraction(!!requestId);
@@ -145,11 +173,17 @@ function AgentSession({
   const modes = snapshot ? sessionModes(snapshot) : [];
   const modeId = text(snapshot?.state.modeId);
   const mode = modes.find((item) => item.id === modeId);
+  // Whether the agent can be given commands. The phone's copy of a session can
+  // only be read.
   const ready =
     session.status === "connected" && !!snapshot && !snapshot.readOnly;
+  // Shortening the context counts as working too.
   const busy =
     snapshot?.status === "running" || snapshot?.state.isCompacting === true;
   const connected = session.status === "connected";
+  // A rating is only asked for when the agent has finished and the person is
+  // just looking: the keyboard is closed, no command or message is on its way,
+  // there is no question, and no sheet for settings, context or usage is open.
   useAgentTurnReview(
     id,
     connected ? snapshot?.status : undefined,
@@ -164,6 +198,31 @@ function AgentSession({
       !usageOpen,
   );
 
+  /**
+   * Sends one command to the agent and deals with whatever comes back.
+   * Everything the screen asks of the agent goes through here, except the
+   * account's usage. Pinning and copying don't concern the agent and don't.
+   *
+   * 1. Only one command runs at a time. `lock` is a ref, as two quick taps can
+   *    come before React has drawn the first. Without a live session, only the
+   *    attempt to get it back is let through.
+   * 2. After a message that was accepted, the draft is emptied, but only if it
+   *    is still that message. What was typed meanwhile stays, under a number of
+   *    its own the next time.
+   * 3. Then the answer is followed: a fork opens the new-session screen with
+   *    the history as its draft, a rewind brings the old text back into the
+   *    box, and an answer that names another session replaces this screen.
+   * 4. Otherwise the session is read again, to show the change.
+   *
+   * A failure is noted without the command, shown above the box, and followed
+   * by reading the session again too, because the command may have arrived
+   * although its answer didn't.
+   *
+   * @param command - What the agent should do.
+   * @param clearDraft - Whether the command is the draft itself.
+   * @param chooseWorkspace - For a fork: whether to ask for another folder.
+   * @returns Whether it was done while the screen was open. It never throws.
+   */
   async function execute(
     command: AgentSessionCommand,
     clearDraft = false,
@@ -236,6 +295,7 @@ function AgentSession({
       session.reconnect();
       return true;
     } catch (cause) {
+      noteErrorKind("agents", "could not send a command", cause);
       if (!mounted.current) return false;
       setError(
         cause instanceof Error
@@ -249,6 +309,18 @@ function AgentSession({
     }
   }
 
+  /**
+   * Sends the draft. Before that, it is saved together with its command and the
+   * command's own number. If the answer gets lost, the next attempt uses the
+   * same number, and the server knows that it is the same message. Otherwise it
+   * could reach the agent twice.
+   *
+   * A draft that can't be turned into a command is noted without its text and
+   * shown.
+   *
+   * @param asNew - Whether to send it under a new number, after the person was
+   *   asked. The agent may then get it a second time.
+   */
   function send(asNew = false) {
     if (!snapshot || !ready || lock.current) return;
     try {
@@ -268,6 +340,7 @@ function AgentSession({
       setFollowSignal((value) => value + 1);
       void execute(command, true);
     } catch (cause) {
+      noteErrorKind("agents", "could not prepare a message", cause);
       setError(
         cause instanceof Error
           ? cause.message
@@ -300,6 +373,11 @@ function AgentSession({
     [id, ready, mutation.mutateAsync, t],
   );
 
+  /**
+   * Opens the sheet and loads how much of the account is used. The numbers of
+   * the last time are taken away first, so that old ones are never read as new.
+   * A failure is noted and shown in the sheet.
+   */
   async function showUsage() {
     if (usageCommand.isPending) return;
     setUsage(null);
@@ -309,6 +387,7 @@ function AgentSession({
       const result = await usageCommand.mutateAsync();
       if (mounted.current) setUsage(result);
     } catch (cause) {
+      noteErrorKind("agents", "could not load the usage", cause);
       if (!mounted.current) return;
       setUsageError(
         cause instanceof Error
@@ -334,10 +413,16 @@ function AgentSession({
       ],
     );
   }
+  // Whether the sheet of an open request was closed without an answer. A
+  // question that is drawn in the transcript needs no such notice.
   const pendingResponse =
     snapshot?.pendingInteraction &&
     !isAgentQuestion(snapshot.pendingInteraction) &&
     !interaction;
+  // Whether the box still holds a message that was sent without the server
+  // confirming it. The person then says that it did arrive, which empties the
+  // box, or sends it again as a new one after a warning. Once the text or the
+  // pictures are changed, it is another message, and this ends.
   const unconfirmed =
     !!draft.pending &&
     !mutation.isPending &&

@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { parseHTML } from "linkedom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { lateReports } from "@/testing/lateReports";
 import type { AgentSessionStream } from "@/lib/agents/stream";
 import type { NetworkState } from "expo-network";
 import { snapshot } from "@/lib/agents/test-fixtures";
@@ -98,6 +99,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   client.clear();
   vi.restoreAllMocks();
+  await lateReports();
   vi.unstubAllGlobals();
 });
 async function mount() {

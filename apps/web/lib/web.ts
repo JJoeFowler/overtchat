@@ -13,6 +13,7 @@ import {
   type WebBasics,
   type WebBasicsOptions,
 } from "@yoloyash/web-basics";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { getServerCapability } from "@/lib/db/serverCapabilities";
 import type { FetchedPage, WebSearchOutput } from "./web-client";
 
@@ -157,6 +158,22 @@ export async function searchWeb(
   });
 }
 
+/**
+ * Reads a web page as text for the model, or loads an image from the web.
+ *
+ * A page can be long, so one call returns at most 8,000 characters.
+ * `startIndex` continues where the last call ended.
+ *
+ * A page that can't be read is noted in the log. The error that the caller gets
+ * can be reworded, see `fetchFailure`.
+ *
+ * @param url - The address.
+ * @param options - `startIndex` is the first character to return, 0 if missing.
+ *   `signal` stops the request.
+ * @returns The page's text or the image.
+ * @throws {Error} When it can't be read. The message is for the person and the
+ *   model.
+ */
 export async function fetchReadable(
   url: string,
   options: { startIndex?: number; signal?: AbortSignal } = {},
@@ -170,6 +187,7 @@ export async function fetchReadable(
       signal: options.signal,
     });
   } catch (error) {
+    noteErrorKind("web", "reading a web page failed", error);
     throw fetchFailure(url, error);
   }
 

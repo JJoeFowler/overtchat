@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { keepNotes } from "@overtchat/shared/diagnostics";
 
 const queryMock = vi.hoisted(() => vi.fn());
 vi.mock("@anthropic-ai/claude-agent-sdk", async (importOriginal) => ({
@@ -926,6 +927,46 @@ describe("Claude runtime client", () => {
       decisionClassification: "user_permanent",
       updatedPermissions: [expect.objectContaining({ destination: "session" })],
     });
+    await client.stop();
+  });
+  /**
+   * After "yes" to a plan the chat shows the new mode at once. Catches: a mode
+   * that Claude Code refused, so that it asks for every edit and nobody knows why.
+   */
+  it("notes a refused change of the mode after a plan, and goes on", async () => {
+    let query!: FakeQuery;
+    queryMock.mockImplementation((params) => {
+      query = new FakeQuery(params);
+      return query;
+    });
+    const client = new ClaudeRuntimeClient(
+      { transport: "local" },
+      { executable: "claude", cwd: "/workspace", modeId: "default" },
+    );
+    await client.getState();
+    const events: Array<Record<string, unknown>> = [];
+    client.onEvent((event) => events.push(event));
+    const canUseTool = query.options.canUseTool as (
+      name: string,
+      input: Record<string, unknown>,
+      options: Record<string, unknown>,
+    ) => Promise<unknown>;
+    const controller = new AbortController();
+    const kept = vi.fn();
+    keepNotes(kept);
+    query.setPermissionMode.mockRejectedValueOnce(new Error("private words"));
+    const decision = canUseTool("ExitPlanMode", { plan: "private words" }, {
+      signal: controller.signal, requestId: "plan-1", toolUseID: "tool-1",
+    });
+    await nextTask();
+    client.respondToInteraction("claude:permission:plan-1", { value: "Allow once" });
+    await expect(decision).resolves.toMatchObject({ behavior: "allow" });
+    await vi.waitFor(() => expect(kept).toHaveBeenCalledOnce());
+    expect(kept.mock.calls[0][0]).toMatchObject({
+      area: "agents", what: "changing the coding agent's mode failed", details: { provider: "claude", error: "Error" },
+    });
+    expect(JSON.stringify(kept.mock.calls)).not.toContain("private words");
+    keepNotes(null);
     await client.stop();
   });
   it("preserves question descriptions and returns custom and multiple answers", async () => {

@@ -1,5 +1,6 @@
 "use client";
 
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { desktopBridge } from "@/lib/desktop";
 
 const BADGE_COLOR = "#e5484d";
@@ -12,6 +13,16 @@ let generation = 0;
 /**
  * Counts the sessions that need the owner on the favicon and, in the desktop
  * app, on the dock or taskbar icon.
+ *
+ * The badge is drawn onto the original icon, which is remembered the first
+ * time, so that the counts don't pile up on each other. Loading the icon takes
+ * a moment and another count can arrive meanwhile. `generation` makes sure that
+ * the older drawing is then thrown away.
+ *
+ * A failure of the desktop app is only noted in the log.
+ *
+ * @param count - How many sessions wait. 0 takes the badge away. The same count
+ *   as before does nothing.
  */
 export function showAgentAttentionBadge(count: number): void {
   if (count === shown) return;
@@ -32,7 +43,7 @@ export function showAgentAttentionBadge(count: number): void {
   }
   void desktopBridge()
     ?.setBadge?.({ count, image: count > 0 ? overlayBadge(count) : null })
-    .catch(() => undefined);
+    .catch((error) => noteErrorKind("desktop", "setting the badge failed", error));
 }
 
 function badgeText(count: number): string {

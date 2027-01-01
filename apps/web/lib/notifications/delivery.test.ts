@@ -12,6 +12,9 @@ import {
   it,
   vi,
 } from "vitest";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 vi.mock("server-only", () => ({}));
 const auth = vi.hoisted(() => ({ getSession: vi.fn() }));
@@ -420,6 +423,31 @@ describe("push registration and delivery through the production migration", () =
     } finally {
       warning.mockRestore();
     }
+    // The size of the group shows how many phones missed the alert.
+    expectNote(notes, "push", "sending notifications failed", { devices: 100, error: "Error" });
+  });
+  /**
+   * Expo can refuse all messages at once, a single one, or answer something
+   * else. The phone gets nothing each time, and can't tell why.
+   * Catches: a way without a note, and a note with a phone's token in it.
+   */
+  it.each<[string, () => Response, string, Record<string, unknown>]>([
+    ["all of them", () => new Response("no", { status: 401 }), "Expo refused the notifications", { status: 401, devices: 1 }],
+    ["one of them", () => Response.json({ data: [{ status: "error", message: `${input.token} is refused`, details: { error: "InvalidCredentials" } }] }),
+      "Expo refused to deliver", { reason: "InvalidCredentials", devices: 1, of: 1 }],
+    ["with an answer that fits nothing", () => Response.json({ data: [] }), "Expo's answer could not be used", { tickets: 0, devices: 1 }],
+  ])("notes messages that Expo refuses: %s", async (_which, answer, what, details) => {
+    // Arrange
+    register();
+    fetchMock.mockImplementation(async () => answer());
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // Act
+    await send();
+    // Assert
+    warning.mockRestore();
+    expectNote(notes, "push", what, details as never);
+    expect(notes).toHaveLength(1);
+    expect(JSON.stringify(notes)).not.toMatch(/ExponentPushToken|ExpoPushToken|The answer/);
   });
   it("names the session and what it needs", async () => {
     register();

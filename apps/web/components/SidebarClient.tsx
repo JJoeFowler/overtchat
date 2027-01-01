@@ -27,6 +27,7 @@ import type {
   AgentProviderId,
 } from "@overtchat/agent-bridge";
 import { agentProviderMetadata } from "@overtchat/agent-bridge";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { SidebarChatList, SidebarItem } from "@/components/SidebarChatList";
 import {
   SidebarProjects,
@@ -416,7 +417,29 @@ function AgentsSidebar({
   );
 }
 
-/** The agent sessions, grouped by status or by workspace. */
+/**
+ * The agent sessions in the sidebar, grouped by status or by workspace, with
+ * the menu that chooses the grouping, filters by agent, marks everything read,
+ * starts organizing, adds a workspace and refreshes.
+ *
+ * @remarks The grouping is remembered; the filter and the organizing mode last
+ *   only as long as this list is shown. A filter for an agent that no longer
+ *   has a workspace is ignored but kept, so it counts again when the agent has
+ *   a workspace again. Organizing is offered only when the list is grouped by
+ *   workspace, and the filter only with more than one agent.
+ *
+ * Organizing replaces the menu button with "Done", which would drop the
+ * keyboard focus. The effect moves it to the button that took the place, but
+ * not on the first drawing, when nobody has pressed anything.
+ *
+ * "Mark all as read" covers the finished sessions that the filter lets through,
+ * not the hidden ones, and is only there when there are any. Without any
+ * workspace there is only a hint and a link to add one.
+ *
+ * @param props.connections - Every connected agent with its workspaces.
+ * @param props.isPending - Whether the connections are still loading, so that
+ *   an empty list isn't called empty too early.
+ */
 function AgentSessionList({
   connections,
   isPending,
@@ -496,6 +519,15 @@ function AgentSessionList({
     );
   }
 
+  /**
+   * Asks every connected agent for its sessions again and says how it went.
+   *
+   * One agent can fail while others answer, so a finished call has three
+   * results: nothing synced is an error with the first failure's reason, some
+   * failures are a warning with both numbers, and otherwise it's a success.
+   * Only a call that fails as a whole is noted here. Note that no agent at all,
+   * with no failure either, also counts as "nothing synced".
+   */
   async function refreshSessions() {
     try {
       const result = await refresh.mutateAsync();
@@ -520,6 +552,7 @@ function AgentSessionList({
         });
       }
     } catch (error) {
+      noteErrorKind("agents", "refreshing the workspaces failed", error);
       toast.error({
         title: t("agents.refresh.failedTitle"),
         description:

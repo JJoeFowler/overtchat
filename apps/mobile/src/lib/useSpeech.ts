@@ -1,9 +1,11 @@
 import { ApiError, apiError, getErrorMessage } from "@overtchat/shared";
+import { noteError } from "@overtchat/shared/diagnostics";
 import { i18n } from "@overtchat/shared/i18n";
 import { type AudioPlayer, createAudioPlayer } from "expo-audio";
 import { File as FsFile, Paths } from "expo-file-system";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { authFetch, getApiBase } from "@/lib/api";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 export type SpeechStatus = "idle" | "loading" | "playing" | "paused";
 
@@ -29,12 +31,14 @@ export function useSpeech() {
     if (playerRef.current) {
       try {
         playerRef.current.pause();
-      } catch {
+      } catch (error) {
+        noteError("speech", "could not pause before closing", error);
         // ignore
       }
       try {
         playerRef.current.remove();
-      } catch {
+      } catch (error) {
+        noteError("speech", "could not close the player", error);
         // ignore
       }
       playerRef.current = null;
@@ -42,7 +46,8 @@ export function useSpeech() {
     if (fileRef.current) {
       try {
         fileRef.current.delete();
-      } catch {
+      } catch (error) {
+        noteErrorKind("speech", "could not remove the sound file", error);
         // best-effort cleanup
       }
       fileRef.current = null;
@@ -115,7 +120,8 @@ export function useSpeech() {
         if (ac.signal.aborted) {
           try {
             file.delete();
-          } catch {
+          } catch (error) {
+            noteErrorKind("speech", "could not remove the sound file", error);
             // ignore
           }
           return;
@@ -143,6 +149,7 @@ export function useSpeech() {
         player.play();
       } catch (err) {
         if ((err as Error).name === "AbortError") return;
+        noteErrorKind("speech", "could not play a message", err, { size: text.length });
         fail(
           networkErrorMessage(err),
           err instanceof ApiError ? err.code : undefined,
@@ -158,7 +165,8 @@ export function useSpeech() {
     try {
       p.pause();
       setStatus("paused");
-    } catch {
+    } catch (error) {
+      noteError("speech", "could not pause", error);
       stop();
     }
   }, [stop]);
@@ -169,7 +177,8 @@ export function useSpeech() {
     try {
       p.play();
       setStatus("playing");
-    } catch {
+    } catch (error) {
+      noteError("speech", "could not go on playing", error);
       stop();
     }
   }, [stop]);
@@ -180,7 +189,8 @@ export function useSpeech() {
     try {
       void p.seekTo(seconds);
       setCurrentTime(seconds);
-    } catch {
+    } catch (error) {
+      noteError("speech", "could not move to another place", error);
       // ignore — next status update will reconcile
     }
   }, []);

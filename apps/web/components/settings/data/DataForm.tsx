@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Download, Upload } from "lucide-react";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { getErrorMessage } from "@/lib/errors";
@@ -21,6 +22,8 @@ import {
   SettingsSection,
 } from "../SettingsRows";
 import { apiUrl } from "@/lib/api-url";
+import { authClient } from "@/lib/auth/client";
+import { ErrorLog } from "./ErrorLog";
 import { SharedChats } from "./SharedChats";
 
 type ImportResult = {
@@ -37,14 +40,32 @@ const FORMAT_LABELS: Record<string, string> = {
   openwebui: "OpenWebUI",
 };
 
+/**
+ * The settings page for a person's data: shared chats, importing, exporting,
+ * and for administrators the error log.
+ *
+ * The session is needed only to tell whether the person is an administrator.
+ * Hiding the error log is a convenience; the server checks who may change it.
+ */
 export function DataForm() {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  const { data: session } = authClient.useSession();
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState("");
 
+  /**
+   * Imports chats from an exported file and says how many arrived.
+   *
+   * The server recognizes where the file comes from. After a success, the lists
+   * of chats, files, projects and memories are fetched again, since a file can
+   * hold any of them. A refusal shows the server's reason. A failure on the
+   * way, or an answer that can't be read, is noted and shown. The file field is
+   * emptied at the end, because choosing the same file again would otherwise do
+   * nothing.
+   */
   async function handleFile(file: File) {
     setImporting(true);
     setImportError("");
@@ -84,6 +105,7 @@ export function DataForm() {
             }),
       });
     } catch (err) {
+      noteErrorKind("import", "importing chats failed", err);
       setImportError(getErrorMessage(err, t("data.import.failed")));
     } finally {
       setImporting(false);
@@ -154,6 +176,8 @@ export function DataForm() {
           </Button>
         </SettingsRow>
       </SettingsSection>
+
+      {session?.user.role === "admin" && <ErrorLog />}
     </SettingsPage>
   );
 }

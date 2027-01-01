@@ -18,6 +18,7 @@ import {
   type DeviceCacheStorage,
 } from "@/lib/queries/deviceCacheStore";
 import { queryKeys } from "@/lib/queries/keys";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 /**
  * Bump when a saved value's shape changes in a way this app could no longer
@@ -101,11 +102,34 @@ function chatOfMessagesEntry(key: string): string | undefined {
 }
 
 /**
- * Gives a query client the device's copy of the server's last answers. A
- * saved query shows that copy as soon as it is asked for and reads the
- * server behind it; an answer that differs from the copy replaces it.
- * `scope` names the account and its server, whose entries no other account
- * sees.
+ * Gives a query client the device's copy of the server's last answers. A saved
+ * query shows that copy as soon as it is asked for and reads the server behind
+ * it; an answer that differs from the copy replaces it.
+ *
+ * It becomes the client's `persister`, a function of the query library that
+ * stands between a query and its request:
+ *
+ * 1. Before a request, the copy is looked up. One in the wrong version, too
+ *    old, or damaged is removed, and the server is asked right away. A damaged
+ *    one is noted with its size, but not its text, which is from a chat.
+ * 2. If there was a copy, the server is asked just after it is shown.
+ * 3. An answer is written to the device, unless it is what the device already
+ *    holds or it is too large. A copy whose successor is too large is removed,
+ *    as it would show in its place.
+ * 4. After an answer with the chat list, the saved messages of chats that are
+ *    no longer listed are removed.
+ *
+ * The library can't tell a copy from an answer, so `unanswered` keeps track of
+ * which entries are still only copies, and listeners hear when that changes.
+ *
+ * @param client - The query client of the signed-in account. Its default
+ *   options are changed.
+ * @param scope - Names the account and its server, whose entries no other
+ *   account sees.
+ * @param storage - Where entries are kept: the SQLite file, or something else
+ *   in tests.
+ * @returns The cache, to open and close it with the account, to read, save or
+ *   remove one entry, and to ask whether a query still waits for the server.
  */
 export function attachDeviceCache(
   client: QueryClient,
@@ -172,7 +196,8 @@ export function attachDeviceCache(
         let saved: PersistedQuery;
         try {
           saved = JSON.parse(text) as PersistedQuery;
-        } catch {
+        } catch (error) {
+          noteErrorKind("device cache", "a saved copy is damaged", error, { size: text.length });
           await storage.removeItem(key);
           return null;
         }

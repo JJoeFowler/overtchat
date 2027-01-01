@@ -15,6 +15,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { useFormatLocale } from "@/components/I18nProvider";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -37,6 +38,19 @@ const FILTER_THRESHOLD = 6;
 const menuItemClass =
   "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 outline-none motion-colors data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground";
 
+/**
+ * A project's chats, the latest first, with a filter by title once there are
+ * more than six, and a dialog to delete one.
+ *
+ * @remarks
+ * It uses the same list of chats as the sidebar and picks the project's own, so
+ * both change together and nothing more is fetched. The question before
+ * deleting is held here and not in the row, because the row can be redrawn or
+ * filtered out while the dialog is open. A clock that ticks once a minute keeps
+ * "5m ago" true.
+ *
+ * @param props.projectId - The project whose chats are shown.
+ */
 export function ProjectChatList({ projectId }: { projectId: string }) {
   const { t } = useTranslation();
   const { data: chats, isPending } = useChats();
@@ -66,6 +80,10 @@ export function ProjectChatList({ projectId }: { projectId: string }) {
     return () => window.clearInterval(timer);
   }, []);
 
+  /**
+   * Deletes the chat that the dialog asks about. The dialog closes only after a
+   * success; a failure is noted and shown in it.
+   */
   async function confirmDelete() {
     if (!deleting) return;
     setDeleteError("");
@@ -74,6 +92,7 @@ export function ProjectChatList({ projectId }: { projectId: string }) {
       setDeleting(null);
       toast.success(t("projects.chats.toast.deleted"));
     } catch (err) {
+      noteErrorKind("chats", "deleting a chat failed", err, { chatId: deleting.id });
       setDeleteError(getErrorMessage(err, t("projects.chats.errors.deleteFailed")));
     }
   }

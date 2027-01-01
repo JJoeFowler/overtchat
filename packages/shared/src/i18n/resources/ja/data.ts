@@ -35,6 +35,15 @@ export const data: Translation["data"] = {
     unshare: "共有を解除",
     empty: "共有中のチャットはありません。",
   },
+  errorLog: {
+    title: "エラーログ",
+    description:
+      "問題が起きると、OvertChatはサーバーに記録します。この設定は、サーバーを使う全員に適用されます。",
+    fullErrors: "エラーメッセージをすべて残す",
+    fullErrorsDescription:
+      "原因がわかりやすくなりますが、チャットの内容やファイル名が含まれることがあります。パスワードとキーは、判別できる範囲で除かれます。",
+    failed: "設定を読み込めないか、保存できませんでした。",
+  },
   mobile: {
     export: {
       description:

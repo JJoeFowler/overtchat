@@ -1,5 +1,7 @@
 "use client";
 
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
+import { keepDraft } from "@/lib/agents/keep-draft";
 import { AlertsIntro } from "@/components/AlertsIntro";
 import { ErrorNotice } from "@/components/ui/error-notice";
 import { generateId } from "ai";
@@ -234,6 +236,50 @@ function workspaceFileSelections(value: unknown): AgentWorkspaceFileSelection[] 
   );
 }
 
+/**
+ * The page of one agent session: the header, the messages, the composer, the
+ * terminal and the files pane, and all dialogs that belong to them.
+ *
+ * @remarks
+ * **The session's state is not kept here.** It comes as a live snapshot from
+ * the server, which gets it from the agent. This page reads the snapshot, sends
+ * commands, and draws again when the next snapshot arrives. The snapshot's
+ * `state` has a different shape for each agent, so small helpers above check
+ * each value and fall back when it's missing.
+ *
+ * **What is kept here:** which dialog is open and its error, a draft to put
+ * back into the composer, and text from the terminal to add to it. Whether the
+ * files and the terminal are open, and which files, is in local storage for
+ * each session, so that a session looks the same when the person returns. The
+ * panes' sizes are shared by all sessions. The model, thinking level and
+ * permission mode that are chosen here also become the default for new sessions
+ * with this agent: the model only after the agent has accepted it, the other
+ * two before the command is sent, so even if it then fails.
+ *
+ * Effects stop reading aloud with the session, limit the panes to the window,
+ * give a selected file a tab, and set the title.
+ *
+ * **One error serves the dialogs and the agent's questions,** because only one
+ * is answered at a time. `run` clears it before each command, and the rename
+ * and compact dialogs also when they open or close. The usage dialog has an
+ * error of its own.
+ *
+ * **The terminal** is loaded only when it's first opened, and then stays
+ * mounted while hidden, so that its content is kept.
+ *
+ * Children do the rest: the composer owns the text being typed, the message
+ * list owns scrolling and older messages, and the terminal pane owns its
+ * connection.
+ *
+ * @param props.sessionId - This app's id of the session, not the agent's own.
+ * @param props.provider - Which agent it is.
+ * @param props.workspaceId - The workspace the session runs in.
+ * @param props.workspaceName - Its name, for titles and paths.
+ * @param props.workspacePath - Its folder on the agent's computer.
+ * @param props.initialSessionName - The name to show until the snapshot has
+ *   one.
+ * @param props.hostLabel - The name of the computer, shown in the terminal.
+ */
 export function AgentSessionView({
   sessionId,
   provider,
@@ -425,6 +471,45 @@ export function AgentSessionView({
     document.title = `${title.trim() || workspaceName} · ${providerLabel}`;
   }, [initialSessionName, providerLabel, snapshot, workspaceName]);
 
+  /**
+   * Sends one command to the agent and does what its result calls for.
+   *
+   * @remarks A `notice` in the answer is shown as a warning, whatever the
+   *   command. Otherwise most commands need nothing but their success. A few
+   *   lead somewhere:
+   *
+   * - `fork_message`: the answer holds the conversation up to the chosen
+   *   message. It goes into session storage under a new id, and the page for a
+   *   new session opens with that id. It isn't put in the address, because it
+   *   can be very long.
+   * - `rewind` and `edit_message`: the agent may continue in the same session
+   *   or in a new one. The undone message comes back as a draft: directly into
+   *   this composer, or through session storage for the page of the other
+   *   session.
+   * - `new_session`: opens the new session.
+   *
+   * A result without the id or the conversation that its command promises
+   * counts as a failure.
+   *
+   * A failure is noted with the command's name, but not its content. Its
+   * message appears where the person is looking: inside the open dialog or
+   * question, and otherwise as a short message on the page. A conversation that
+   * doesn't fit into the session storage is reported in the same way, because
+   * the page of the new session would have nothing to show. A draft that doesn't
+   * fit is only lost: the agent has done its part, so the other session opens
+   * without it.
+   *
+   * @param input - The command.
+   * @param options.chooseWorkspace - After a fork, start with choosing a
+   *   folder.
+   * @param options.closeRename - Close the rename dialog after a success. It
+   *   isn't closed on a failure, which it shows.
+   * @param options.closeCompact - The same for the compacting dialog.
+   * @param options.toastTitle - A message for a success that isn't visible by
+   *   itself.
+   * @returns Whether it succeeded. It never throws, so callers may ignore the
+   *   result.
+   */
   async function run(
     input: AgentSessionCommand,
     options: {
@@ -444,10 +529,9 @@ export function AgentSessionView({
         if (!result.forkContext)
           throw new Error(t("agents.session.noForkHistory"));
         const draftId = generateId();
-        window.sessionStorage.setItem(
-          agentForkDraftKey(draftId),
-          JSON.stringify(result.forkContext),
-        );
+        // Without the text the next page has nothing to show.
+        if (!keepDraft(agentForkDraftKey(draftId), JSON.stringify(result.forkContext)))
+          throw new Error(t("chat.messages.handOffTooLong"));
         void navigate({
           to: "/agents/new",
           search: {
@@ -474,10 +558,8 @@ export function AgentSessionView({
             }));
             return true;
           }
-          window.sessionStorage.setItem(
-            agentSessionDraftRestoreKey(result.sessionId),
-            draft,
-          );
+          // The agent has done its part, so the session opens even without it.
+          keepDraft(agentSessionDraftRestoreKey(result.sessionId), draft);
         }
         void navigate({ to: "/agents/$id", params: { id: result.sessionId } });
         return true;
@@ -496,6 +578,7 @@ export function AgentSessionView({
       if (options.toastTitle) toast.success({ title: options.toastTitle });
       return true;
     } catch (cause) {
+      noteErrorKind("agents", "a session command failed", cause, { sessionId, command: input.type });
       const message =
         cause instanceof Error
           ? cause.message
@@ -514,6 +597,15 @@ export function AgentSessionView({
     }
   }
 
+  /**
+   * Opens the usage dialog and fetches the account's usage into it.
+   *
+   * The dialog opens before the answer, empty, so that the click has an effect
+   * at once. A second call while one is running does nothing. A failure is
+   * noted and shown in the dialog.
+   *
+   * @returns Whether the usage was loaded.
+   */
   async function showUsage(): Promise<boolean> {
     if (usageCommand.isPending) return false;
     setUsage(null);
@@ -523,6 +615,7 @@ export function AgentSessionView({
       setUsage(await usageCommand.mutateAsync());
       return true;
     } catch (cause) {
+      noteErrorKind("agents", "loading the agent's usage failed", cause, { sessionId });
       setUsageError(
         cause instanceof Error
           ? cause.message

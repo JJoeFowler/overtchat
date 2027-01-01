@@ -1,4 +1,5 @@
 import { requireOptionalNativeModule } from "expo";
+import { noteError } from "@overtchat/shared/diagnostics";
 import { useEffect, useState } from "react";
 import { Platform, useWindowDimensions } from "react-native";
 
@@ -28,7 +29,15 @@ const native =
  * The space to leave for an iPad's window controls. They cover the top-left
  * corner of an app in a resizable window, and the safe area does not include
  * them. A native header moves its own buttons aside; a header or sidebar drawn
- * here has to. Zero in full screen and on every other device.
+ * here has to.
+ *
+ * The native module tells when the controls come and go, and is also asked at
+ * the start and after every change of the window's size. The state only changes
+ * when the numbers do, so the screen isn't drawn again for nothing. If asking
+ * fails, that is noted and the last known space stays.
+ *
+ * @returns The space in points from the left and the top. Zero in full screen
+ *   and on every other device.
  */
 export function useWindowControlsInset(): WindowControlsInset {
   const { width, height } = useWindowDimensions();
@@ -43,7 +52,7 @@ export function useWindowControlsInset(): WindowControlsInset {
       );
     };
     const changes = native.addListener("onChange", apply);
-    native.getInset().then(apply).catch(() => undefined);
+    native.getInset().then(apply).catch((error) => noteError("app", "could not ask for the window controls", error));
     return () => {
       stopped = true;
       changes.remove();

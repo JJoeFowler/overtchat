@@ -36,6 +36,7 @@ import type { AgentDraft, DraftImage } from "@/lib/agents/drafts";
 import { dictationErrorMessage } from "@/lib/chat/message";
 import { useDictation } from "@/lib/useDictation";
 import { useTheme } from "@/lib/theme";
+import { noteErrorKind } from "@/lib/noteFailures";
 import { AgentAttachSheet } from "./AgentAttachSheet";
 import { AgentContextButton } from "./AgentContextUsage";
 import { AgentProviderIcon } from "./AgentProviderIcon";
@@ -63,6 +64,40 @@ function pastedImage(uri: string, index: number): PickedImage {
   };
 }
 
+/**
+ * The box for writing to an agent, for a new session and for an open one.
+ *
+ * The draft belongs to the caller, because it is saved on the phone and has to
+ * outlast this component. Only what is short-lived is kept here: pictures on
+ * their way, the last error, and whether a queued message is being taken back
+ * for editing.
+ *
+ * What it does itself:
+ *
+ * - Suggests the agent's commands while the text is only a slash and a word.
+ * - Checks and uploads pictures, from the camera, the library or the clipboard.
+ * - Dictates. The heard text is added to what is already written, so a person
+ *   can record, type and record again. While it is recording, `LiveDictation`
+ *   shows what was understood so far.
+ * - Takes a waiting message back into the box, but only into an empty one, as
+ *   it would replace a draft.
+ *
+ * Sending is possible with text or pictures, when nothing is uploading, being
+ * dictated or on its way, and only if the model can see pictures when there are
+ * any.
+ *
+ * `uploadLock` and `editLock` are refs, not state: two quick taps can come
+ * before React has drawn the first, and state would let both through.
+ *
+ * @param disabled - Whether the session can't take messages now.
+ * @param running - Whether the agent is working. A message then waits in the
+ *   queue.
+ * @param sending - Whether a command is on its way to the agent.
+ * @param onSend - Sends the draft. The caller empties it.
+ * @param onEditQueued - Takes a message out of the queue. It gives false when
+ *   it was too late, and then the draft stays as it is.
+ * @param isAdmin - Whether a dictation error may name the setting to change.
+ */
 export function AgentComposer({
   draft,
   setDraft,
@@ -131,6 +166,12 @@ export function AgentComposer({
   const [editing, setEditing] = useState(false);
   const uploading = pendingImages.length > 0;
   const sending = commandPending || editing;
+  /**
+   * Moves a waiting message back into the box to change it. The agent has to
+   * give it up first; if it has already begun it, the draft stays empty. Its
+   * pictures are already on the server and are shown from there. They count as
+   * 0 bytes toward the limit, since the queue doesn't say their size.
+   */
   async function editQueued(message: AgentQueuedMessage) {
     if (
       !onEditQueued ||
@@ -171,6 +212,11 @@ export function AgentComposer({
     });
   });
 
+  /**
+   * Starts or stops a recording. Reading aloud is stopped first, or the
+   * microphone would hear it. While a recording is being turned into text, the
+   * button does nothing.
+   */
   function toggleMic() {
     if (dictation.status === "recording") {
       void dictation.stop();
@@ -190,6 +236,21 @@ export function AgentComposer({
             .includes(query),
         );
 
+  /**
+   * Checks pictures and uploads them, one after the other, into the draft.
+   *
+   * Everything is checked before the first upload: whether the model takes
+   * pictures, their number, and each one's type and size, and the sum of all
+   * with those already in the draft. So one wrong picture stops the whole
+   * choice before anything is sent. The pictures then show at once as pending,
+   * and each moves into the draft when the server has it. If one fails, those
+   * before it stay, the rest are dropped, and the failure is noted with the
+   * number of pictures and shown.
+   *
+   * @param files - The chosen pictures, with a path the phone can read.
+   * @returns A promise that ends when all are uploaded or one failed. It never
+   *   throws.
+   */
   async function addImages(files: PickedImage[]) {
     if (uploadLock.current || disabled || sending) return;
     setError(undefined);
@@ -243,6 +304,7 @@ export function AgentComposer({
         );
       }
     } catch (cause) {
+      noteErrorKind("uploads", "could not attach pictures for an agent", cause, { count: files.length });
       setError(
         cause instanceof Error
           ? cause.message
@@ -254,6 +316,19 @@ export function AgentComposer({
     }
   }
 
+  /**
+   * Lets the person take or choose pictures and hands them to `addImages`.
+   *
+   * An iPhone keeps photos as HEIC, which agents don't take. The library is
+   * therefore asked for the "compatible" form, and gives JPEG. At least one can
+   * be chosen even when the draft is full: the limit is then explained by
+   * `addImages`, where a limit of zero would mean "no limit" to the library.
+   *
+   * A refused permission or a failure is noted and shown. Closing the library
+   * without a choice does nothing.
+   *
+   * @param camera - Whether to take a new picture instead of choosing some.
+   */
   async function pick(camera: boolean) {
     try {
       if (
@@ -281,6 +356,7 @@ export function AgentComposer({
           })),
         );
     } catch (cause) {
+      noteErrorKind("uploads", "could not pick pictures for an agent", cause, { camera });
       setError(
         cause instanceof Error
           ? cause.message

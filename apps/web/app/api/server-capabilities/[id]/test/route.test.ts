@@ -14,6 +14,9 @@ vi.mock("@/lib/db/serverCapabilities", () => ({
 }));
 
 import { POST } from "./route";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const draft = {
   provider: "openai-compatible",
@@ -206,6 +209,11 @@ describe("speech connection test", () => {
     },
   );
 
+  /**
+   * A service that never answers must end in a sentence that says so. The log
+   * also says which of the two services it was, and that time ran out, which
+   * points to the network and not to the settings.
+   */
   it("reports timeouts", async () => {
     vi.spyOn(AbortSignal, "timeout").mockReturnValue(
       AbortSignal.abort(new DOMException("Timed out", "TimeoutError")),
@@ -217,6 +225,9 @@ describe("speech connection test", () => {
     expect(response.status).toBe(502);
     await expect(response.json()).resolves.toEqual({
       error: "The connection test timed out or was cancelled.",
+    });
+    expectNote(notes, "speech", "testing a speech service failed", {
+      service: "tts", timedOut: true, error: "TimeoutError: Timed out", code: 23,
     });
   });
 });

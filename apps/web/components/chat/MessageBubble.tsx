@@ -13,6 +13,7 @@ import {
   type OpenUIFormState,
 } from "@overtchat/shared";
 import { Streamdown } from "streamdown";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { useMarkdownLabels } from "@/lib/chat/useMarkdownLabels";
 import {
   SquareTerminal,
@@ -643,7 +644,8 @@ function CopyButton({ text }: { text: string }) {
             setCopied(true);
             setTimeout(() => setCopied(false), 1200);
           })
-          .catch(() => {
+          .catch((error) => {
+            noteErrorKind("clipboard", "copying failed", error);
             toast.error({
               title: t("chat.messages.copyFailedTitle"),
               description: t("chat.messages.copyFailedDescription"),

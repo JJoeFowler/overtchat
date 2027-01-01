@@ -26,12 +26,14 @@
     "./provider-catalog": "./src/provider-catalog.ts",
     "./admin-settings": "./src/admin-settings.ts",
     "./message-stats": "./src/message-stats.ts",
+    "./diagnostics": "./src/diagnostics.ts",
+    "./note-error-kind": "./src/note-error-kind.ts",
     "./usage": "./src/usage.ts",
     "./i18n": "./src/i18n/index.ts"
   },
   "scripts": {
     "theme:generate": "tsx scripts/generate-theme-css.ts",
-    "test": "node --import tsx --test scripts/*.test.mjs",
+    "test": "node --import tsx --test scripts/*.test.mjs && vitest run src",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -43,6 +45,7 @@
     "@types/culori": "^4.0.0",
     "culori": "^4.0.2",
     "tsx": "^4.22.3",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vitest": "^4.1.11"
   }
 }
