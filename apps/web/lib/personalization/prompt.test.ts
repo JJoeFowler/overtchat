@@ -49,6 +49,11 @@ describe("personalization prompt", () => {
     );
   });
 
+  /**
+   * The limit is in bytes, and a Chinese character takes three of them.
+   * Counting characters, or leaving out the headings, would let more through
+   * than the limit allows.
+   */
   it("measures the complete personalization context in UTF-8 bytes", () => {
     const personalization = {
       preferredName: "Boomer",
@@ -64,7 +69,7 @@ describe("personalization prompt", () => {
         "# Existing memory about the user\n- `style`: Concise.",
       ].join("\n\n"),
     );
-    expect(personalizationContextUsage(personalization, memories).bytes).toBe(
+    expect(personalizationContextUsage({ ...personalization, memoryLimit: 4_096 }, memories).bytes).toBe(
       new TextEncoder().encode(context ?? "").byteLength,
     );
   });

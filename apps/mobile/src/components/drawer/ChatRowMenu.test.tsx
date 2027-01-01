@@ -111,6 +111,25 @@ it("adds Share between Pin and Rename for the header, with the chat title above"
   expect(onSelect).toHaveBeenCalledExactlyOnceWith("share");
 });
 
+/**
+ * An older server can't export a chat, and the row would only lead to an error
+ * there. The order is checked too, since the row is put in from the front,
+ * before the ones for sharing and pinning.
+ */
+it("offers to copy the chat only when the server can export it", async () => {
+  // Act and Assert: without the server's support there is no such row.
+  await render(true, false, false, { shareable: true });
+  expect(button("Copy chat")).toBeNull();
+
+  // Act: a server that supports it, and a tap on the row.
+  await render(true, false, false, { shareable: true, copyable: true });
+  expect(labels()).toEqual(["Pin", "Share", "Copy chat", "Rename", "Move to project", "Delete"]);
+  await act(async () => button("Copy chat")!.click());
+
+  // Assert: the menu passes on the action by the name its callers expect.
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith("copy");
+});
+
 it("greys out only the actions the caller blocks while a response streams", async () => {
   await render(true, false, false, { shareable: true, disabledActions: ["share", "delete"] });
   expect(button("Share")!.disabled).toBe(true);

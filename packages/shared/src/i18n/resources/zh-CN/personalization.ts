@@ -28,6 +28,11 @@ export const personalization: Translation["personalization"] = {
       description:
         "在内容足够时，回复大约至少应有多少个词，语音回复也适用。设为 0 则由模型决定。",
     },
+    memoryLimit: {
+      title: "记忆容量",
+      description:
+        "个人资料和记忆共用的空间（一个英文字母计 1，一个汉字约计 3）。所有内容都会随每条消息发送，因此容量越大，每次的费用会略高。",
+    },
     imageMaxSide: {
       title: "照片尺寸上限",
       description:

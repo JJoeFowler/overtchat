@@ -215,6 +215,13 @@ function baseComposerProps() {
   };
 }
 
+/**
+ * The controls of a call that is running and listening, which a test changes in
+ * the one thing it is about. Every button is a mock, so a test can see that it
+ * was pressed.
+ *
+ * @param overrides - what is different in this test.
+ */
 function voiceFixture(
   overrides: Partial<MobileVoiceController> = {},
 ): MobileVoiceController {
@@ -235,6 +242,7 @@ function voiceFixture(
     toggleMute: vi.fn(),
     interrupt: vi.fn(),
     sendMessage: vi.fn(async () => true),
+    setReasoningLevel: vi.fn(async () => {}),
     dismissError: vi.fn(),
     dismissWarning: vi.fn(),
     ...overrides,
@@ -271,17 +279,32 @@ it("places the AudioLines voice action in the send slot when empty and swaps to 
   ).not.toBeNull();
 });
 
+/**
+ * Speech is often added to something that was typed or pasted. If the record
+ * button gave way to Send as soon as there is text, nothing more could be said.
+ */
 it("keeps the record button beside Send, so more can be said after what is there", async () => {
+  // Arrange: a message box that already has text.
   const props = { ...baseComposerProps(), initialText: "What I pasted" };
+  /**
+   * The button with this label, as a screen reader names it, or null. Asked
+   * anew each time, because React may replace a button.
+   */
   const button = (label: string) =>
     container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  // Act: draw it.
   await act(async () => root.render(<Composer {...props} />));
+  // Assert: both buttons are there and work, and no words of a recording are
+  // shown before there is one.
   expect(button("Start dictation")?.disabled).toBe(false);
   expect(button("Send message")?.disabled).toBe(false);
   expect(container.textContent).not.toContain("words so far");
 
+  // Act: a recording runs, while a reply is still arriving as well.
   mocks.dictationStatus = "recording";
   await act(async () => root.render(<Composer {...props} streaming />));
+  // Assert: it can be stopped, and what was understood so far can be read.
+  // Sending is not offered, because the text isn't complete yet.
   expect(button("Stop dictation")).not.toBeNull();
   expect(container.textContent).toContain("words so far");
   expect(button("Send message") ?? button("Queue message")).toBeNull();
@@ -390,19 +413,52 @@ it("bounds pending text and disables End only while cleanup is actually pending"
   expect(props.onEndVoice).toHaveBeenCalledOnce();
 });
 
+/**
+ * Somebody who looks at the phone after hearing the signal has to see what is
+ * going on. Retry while the app is already trying would suggest that nothing
+ * happens without it.
+ */
 it("says that it is reconnecting, and offers Retry only once it has stopped trying", async () => {
+  // Arrange and Act: a call that is trying by itself.
   const retry = vi.fn();
   await act(async () =>
     root.render(<VoiceControls voice={voiceFixture({ status: "reconnecting", retry })} modelLabel="Terra" />),
   );
+  // Assert: it says so and offers no button.
   expect(container.textContent).toContain("Reconnecting…");
   expect(container.textContent).not.toContain("Retry");
 
+  // Arrange and Act: the same call after it has given up.
   await act(async () =>
     root.render(<VoiceControls voice={voiceFixture({ status: "disconnected", retry })} modelLabel="Terra" />),
   );
+  // Assert: now it says that there is no connection.
   expect(container.textContent).toContain("No connection");
+  // Act: press Retry, found by what is written on it.
   const button = [...container.querySelectorAll("button")].find((item) => item.textContent === "Retry");
   await act(async () => button!.click());
+  // Assert: it reaches the call.
   expect(retry).toHaveBeenCalledOnce();
+});
+
+/**
+ * The level can be changed at any moment, so it has to be beside the message
+ * box and not only in the settings. This test draws the box without a call;
+ * that the chip stays during one follows only from the fact that nothing about
+ * calls hides it.
+ */
+it("shows the level of thinking beside the message box, also during a call", async () => {
+  // Arrange: a model with three levels, set to the lowest.
+  await act(async () => root.render(
+    <Composer {...baseComposerProps()} effortLevels={["off", "low", "high"]} effort="off" onEffortChange={vi.fn()} />,
+  ));
+  const chip = container.querySelector<HTMLButtonElement>('button[aria-label="How hard it thinks: Instant"]');
+  // Assert: the chip names the level in words, and the choices are still
+  // closed.
+  expect(chip).toBeTruthy();
+  expect(container.textContent).not.toContain("High");
+  // Act: touch it.
+  await act(async () => chip!.click());
+  // Assert: the choices open.
+  expect(container.textContent).toContain("High");
 });

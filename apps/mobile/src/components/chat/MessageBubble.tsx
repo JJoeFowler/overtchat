@@ -26,6 +26,7 @@ import { formatMessageTime } from "@/lib/messageTime";
 import { useTheme } from "@/lib/theme";
 import type { useSpeech } from "@/lib/useSpeech";
 import { noteErrorKind } from "@/lib/noteFailures";
+import { toastError } from "@/lib/toast";
 import { AttachmentChip } from "./AttachmentChip";
 import { type ActivityPart, ChainOfThought } from "./ChainOfThought";
 import { DocumentCard } from "./DocumentCard";
@@ -35,7 +36,7 @@ import { GeneratedImageCard } from "./GeneratedImageCard";
 import { GmailEmailCard } from "./GmailEmailCard";
 import { MemoryArtifact } from "./MemoryArtifact";
 import { OpenUICard } from "./OpenUICard";
-import { MessageActions } from "./MessageActions";
+import { MessageActions, UserMessageActions } from "./MessageActions";
 import { type MessageAction, MessageMenu } from "./MessageMenu";
 import { Sources } from "./Sources";
 import { UserQuote } from "./UserQuote";
@@ -43,6 +44,41 @@ import { UserQuote } from "./UserQuote";
 /** What a message needs of speech: which message is playing, and how to play one. */
 export type MessageSpeech = Pick<ReturnType<typeof useSpeech>, "activeId" | "status" | "play">;
 
+/**
+ * One message of a chat, the person's or the model's.
+ *
+ * **The person's:** the attached files, the text with its quotes, and buttons
+ * to copy it, change it or send it again. A long press offers to copy or change
+ * it as well. While it is being changed, `EditBubble` takes its place. If that
+ * is sent without any change, it counts as sending the same message again.
+ * Comparing the number of files is enough for this, as the edit box can only
+ * remove some.
+ *
+ * **The model's:** its parts in order, each drawn by its own component: text,
+ * pictures, cards, documents, emails, memories, and the steps of its thinking.
+ * Then the sources, the time and the numbers if the person wants them, and the
+ * buttons. Sources and buttons wait until the reply has ended, and the buttons
+ * also need a reply with text.
+ *
+ * `copied` lives here because the menu and the buttons both copy. It is shown
+ * for 1.2 seconds, and the timer is cleared when the message leaves the screen.
+ * It is set only once the phone has the text. If the clipboard refuses, the
+ * person is told, and the failure is noted with the length of the text, as a
+ * text can be too long for it.
+ *
+ * @param message - The message.
+ * @param streaming - Whether this message is being written now.
+ * @param editing - Whether it is being changed.
+ * @param speech - The shared reader for reading aloud.
+ * @param onSaveEdit - Sends a changed message in place of the old one.
+ * @param onSendAgain - Sends the message as it is once more. Missing where the
+ *   caller can't, and then an unchanged edit goes to `onSaveEdit`.
+ * @param canResend - Whether a message can be sent now. Without it, the buttons
+ *   to change and to send again are missing, and so is "Edit" in the menu of a
+ *   long press.
+ * @param readOnly - Whether the chat can only be read, as in the preview of a
+ *   shared one.
+ */
 function MessageBubbleView({
   message,
   sentAt = null,
@@ -52,6 +88,8 @@ function MessageBubbleView({
   onStartEdit,
   onCancelEdit,
   onSaveEdit,
+  onSendAgain,
+  canResend = false,
   onRegenerate,
   onContinue,
   onFork,
@@ -73,6 +111,8 @@ function MessageBubbleView({
   onStartEdit: (id: string) => void;
   onCancelEdit: () => void;
   onSaveEdit: (id: string, text: string, files: FileUIPart[]) => void;
+  onSendAgain?: (id: string, text: string, files: FileUIPart[]) => void;
+  canResend?: boolean;
   onRegenerate: (id: string) => void;
   onContinue?: (id: string) => void;
   /** Starts a chat from the conversation up to this reply. */
@@ -123,10 +163,20 @@ function MessageBubbleView({
 
   const text = textOf(message);
 
-  function copyText(t: string) {
-    Clipboard.setStringAsync(t).catch((error) =>
-      noteErrorKind("chat", "could not copy a message", error, { size: t.length }),
-    );
+  /**
+   * Copies a message, and shows the tick for 1.2 seconds once the phone has
+   * really done so. A refusal is noted and shown instead. It never throws.
+   *
+   * @param message - The text to copy.
+   */
+  async function copyText(message: string) {
+    try {
+      await Clipboard.setStringAsync(message);
+    } catch (error) {
+      noteErrorKind("chat", "could not copy a message", error, { size: message.length });
+      toastError(t("chat.messages.copyFailedTitle"));
+      return;
+    }
     setCopied(true);
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => setCopied(false), 1200);
@@ -139,18 +189,14 @@ function MessageBubbleView({
     if (!text && fileParts.length === 0 && !editing) return null;
     const { quotes, body } = splitQuotedMessage(text);
 
+    // Like the buttons below the message. Without a model, or during a call, a
+    // change could not be sent.
     const actions: MessageAction[] = streaming
       ? []
-      : text
-        ? readOnly
-          ? ["copy"]
-          : ["copy", "edit"]
-        : readOnly
-          ? []
-          : ["edit"];
+      : [...(text ? (["copy"] as const) : []), ...(canResend && !readOnly ? (["edit"] as const) : [])];
 
     function onMenuSelect(action: MessageAction) {
-      if (action === "copy") copyText(text);
+      if (action === "copy") void copyText(text);
       else if (action === "edit") onStartEdit(message.id);
     }
 
@@ -179,7 +225,12 @@ function MessageBubbleView({
               initialText={text}
               initialFiles={fileParts}
               onCancel={onCancelEdit}
-              onSave={(next, files) => onSaveEdit(message.id, next, files)}
+              onSave={(next, files) => {
+                // The same text and files as before: not an edit, but the
+                // message once more.
+                const same = next === text.trim() && files.length === fileParts.length;
+                (same && onSendAgain ? onSendAgain : onSaveEdit)(message.id, next, files);
+              }}
             />
           ) : text ? (
             <Pressable
@@ -214,6 +265,14 @@ function MessageBubbleView({
             </Pressable>
           ) : null}
         </View>
+        {!streaming && !editing && !readOnly ? (
+          <UserMessageActions
+            copied={copied}
+            onCopy={text ? () => copyText(text) : undefined}
+            onEdit={canResend ? () => onStartEdit(message.id) : undefined}
+            onSendAgain={canResend && onSendAgain ? () => onSendAgain(message.id, text, fileParts) : undefined}
+          />
+        ) : null}
         <MessageMenu
           from={anchorRect}
           visible={menuVisible}

@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { ModelHeadersSchema } from "./headers";
 import { CustomImageOptionsSchema, customImageOptions } from "./image-options";
-import { REASONING_EFFORTS } from "@overtchat/shared";
+import {
+  BUILT_IN_PROMPT_KEYS,
+  BUILT_IN_PROMPT_MAX_LENGTH,
+  REASONING_EFFORTS,
+} from "@overtchat/shared";
 import { ReasoningOverrideSchema } from "./reasoning-override";
 import {
   API_FORMAT_IDS,
@@ -157,6 +161,11 @@ export const ModelConfigSchema = ProviderConnectionObject.extend({
       const trimmed = value?.trim();
       return trimmed ? trimmed : null;
     }),
+  // Omitted means "unchanged", for the list's switch and for older clients.
+  builtInPrompts: z
+    .partialRecord(z.enum(BUILT_IN_PROMPT_KEYS), z.string().max(BUILT_IN_PROMPT_MAX_LENGTH))
+    .nullable()
+    .optional(),
   enabled: z
     .boolean()
     .nullish()
@@ -247,6 +256,7 @@ export const ModelConfigSchema = ProviderConnectionObject.extend({
           ...value,
           toolCallingEnabled: false,
           systemPrompt: null,
+          builtInPrompts: null,
           providerOptions:
             value.providerId === "custom"
               ? customImageOptions(value.providerOptions)

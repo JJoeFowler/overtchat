@@ -4,6 +4,14 @@ import type { ImageCapability, VoiceCapability } from "@overtchat/shared";
 import { authFetch, getApiBase } from "@/lib/api";
 import { queryKeys } from "./keys";
 
+/**
+ * Asks the server what it can do, so that the app can hide what an older one
+ * doesn't know. All parts are optional: one that is missing counts as "no". The
+ * answer is taken as fresh for 30 seconds, so many components can ask without
+ * many requests.
+ *
+ * @returns The query. Its error has a translated message.
+ */
 export function useCapabilities() {
   return useQuery({
     queryKey: queryKeys.capabilities(),
@@ -12,6 +20,11 @@ export function useCapabilities() {
         images?: ImageCapability;
         voice?: VoiceCapability;
         chatPinning?: boolean;
+        /**
+         * Whether a chat can be exported as Markdown, which "Copy chat" needs.
+         * Absent on a server from before that.
+         */
+        chatMarkdownExport?: boolean;
         /** Absent on a server from before chats could fork. */
         chatForking?: boolean;
         /** Absent on a server from before a chat could choose its MCP servers. */

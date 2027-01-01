@@ -153,6 +153,7 @@ export function ModelEditor({ modelId, duplicateOf }: ModelEditorProps) {
         discoveredCapabilities: existing.discoveredCapabilities,
         reasoningOverride: existing.reasoningOverride ?? null,
         systemPrompt: existing.systemPrompt ?? "",
+        builtInPrompts: existing.builtInPrompts ?? null,
         providerOptions: existing.providerOptions,
         toolCallingEnabled: existing.toolCallingEnabled !== false,
         enabled: existing.enabled,
@@ -173,6 +174,7 @@ export function ModelEditor({ modelId, duplicateOf }: ModelEditorProps) {
       discoveredCapabilities: null,
       reasoningOverride: null,
       systemPrompt: DEFAULT_MODEL_SYSTEM_PROMPT,
+      builtInPrompts: null,
       providerOptions: null,
       toolCallingEnabled: true,
       enabled: true,
@@ -281,6 +283,7 @@ export function ModelEditor({ modelId, duplicateOf }: ModelEditorProps) {
     ? Boolean(
         (existing?.systemPrompt &&
           existing.systemPrompt !== DEFAULT_MODEL_SYSTEM_PROMPT) ||
+          existing?.builtInPrompts ||
           existing?.providerOptions ||
           existing?.pricing ||
           existing?.contextWindow,
@@ -940,6 +943,10 @@ export function ModelEditor({ modelId, duplicateOf }: ModelEditorProps) {
               systemPrompt={draft.systemPrompt ?? ""}
               onSystemPromptChange={(next) =>
                 setDraft((d) => ({ ...d, systemPrompt: next }))
+              }
+              builtInPrompts={draft.builtInPrompts ?? null}
+              onBuiltInPromptsChange={(next) =>
+                setDraft((d) => ({ ...d, builtInPrompts: next }))
               }
               providerOptionsText={providerOptionsText}
               onProviderOptionsTextChange={(next, err) => {

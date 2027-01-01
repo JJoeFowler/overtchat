@@ -16,6 +16,11 @@ export const chat: Translation["chat"] = {
     scheduledTitle: "定期タスク {{name}} によって開始",
     scheduledLabel: "定期タスク: {{name}}",
   },
+  effort: {
+    label: "思考の深さ",
+    instant: "即時",
+    nextCall: "新しい深さは次の通話から反映されます。",
+  },
   composer: {
     resumeVoicePlaceholder: "音声会話を再開して続ける",
     replyPlaceholder: "返信…",
@@ -173,6 +178,9 @@ export const chat: Translation["chat"] = {
     closeShortcut: "閉じる (Esc)",
   },
   messages: {
+    sendAgain: "もう一度送信",
+    sendAgainTitle: "このメッセージをもう一度送信しますか？",
+    sendAgainDescription: "以降の返信とメッセージは削除され、新しく書き直されます。",
     loadingEarlier: "過去のメッセージを読み込み中",
     loadEarlier: "過去のメッセージを読み込む",
     scrollToBottom: "一番下へスクロール",
@@ -950,6 +958,9 @@ export const chat: Translation["chat"] = {
       contextWindow: "コンテキストウィンドウ",
     },
     actions: {
+      copied: "チャットをコピーしました",
+      copyFailed: "チャットをコピーできませんでした",
+      copyWhileReplying: "返信が完了してから、もう一度コピーしてください。",
       renamed: "名前を変更しました",
       renameTitle: "チャット名を変更",
       renameFailed: "チャット名を変更できませんでした",

@@ -63,6 +63,37 @@ function sameSerialized(a: ReadonlyMap<string, unknown>, b: ReadonlyMap<string, 
   return a.size === b.size && JSON.stringify([...a]) === JSON.stringify([...b]);
 }
 
+/**
+ * The messages of a chat, and below them what is happening: the connection
+ * being restored, the wait for the first word, or an error.
+ *
+ * **Position.** `follower` keeps the end in view while a reply grows, until the
+ * person scrolls away. A button then leads back. Opening the chat and sending a
+ * message return to the end, which `localAnchorRequestKey` asks for by
+ * changing.
+ *
+ * **Speed.** Every word of a reply brings a new list of messages. What is
+ * worked out from all of them, such as the cards' states and the runs' files,
+ * therefore keeps its identity while its content is the same, so that the other
+ * messages aren't drawn again. Rows also depend on things outside their
+ * message, such as the language. Those are in `listExtraData`, whose change
+ * makes the list draw its rows again.
+ *
+ * A message's own drawing and buttons belong to `MessageBubble`, to which most
+ * of the functions are only passed on.
+ *
+ * @param messageTimes - When each message was saved, in milliseconds, by its
+ *   id.
+ * @param streaming - Whether the last message is being written now.
+ * @param status - The state of the last request.
+ * @param error - Why the last reply failed.
+ * @param onReconnect - Offered with the error. Without it, the error has no
+ *   button.
+ * @param localAnchorRequestKey - A number whose change brings the list to its
+ *   end.
+ * @param onSendAgain - Sends one of the person's messages as it is once more.
+ * @param readOnly - Whether the chat can only be read.
+ */
 export function MessageList({
   messages,
   messageTimes,
@@ -79,6 +110,8 @@ export function MessageList({
   onStartEdit,
   onCancelEdit,
   onSaveEdit,
+  onSendAgain,
+  canResend = false,
   onRegenerate,
   onContinue,
   onFork,
@@ -104,6 +137,9 @@ export function MessageList({
   onStartEdit: (id: string) => void;
   onCancelEdit: () => void;
   onSaveEdit: (id: string, text: string, files: FileUIPart[]) => void;
+  onSendAgain?: (id: string, text: string, files: FileUIPart[]) => void;
+  /** Whether a message can be sent now, and so also edited or sent again. */
+  canResend?: boolean;
   onRegenerate: (id: string) => void;
   onContinue?: (id: string) => void;
   /** Starts a chat from the conversation up to a reply. */
@@ -294,6 +330,8 @@ export function MessageList({
                   onStartEdit={onStartEdit}
                   onCancelEdit={onCancelEdit}
                   onSaveEdit={onSaveEdit}
+                  onSendAgain={onSendAgain}
+                  canResend={canResend}
                   onRegenerate={onRegenerate}
                   onContinue={
                     message.id === latestMessageId && !streaming && canContinueMessage(message)

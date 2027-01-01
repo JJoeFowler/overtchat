@@ -6,6 +6,7 @@ import {
   type ModelConfigRow,
 } from "@/lib/db/modelConfigs";
 import { adminModelConfigForClient } from "@/lib/model-config/legacy-clients";
+import { withConfiguredReasoningDefault } from "@/lib/model-config/configured-reasoning";
 import { routerModelIds } from "@/lib/model-config/router";
 import {
   ModelConfigSchema,
@@ -20,6 +21,20 @@ import {
 } from "@/lib/providers/server/model-catalog";
 import { createConfiguredLanguageModel } from "@/lib/providers/server/registry";
 
+/**
+ * A model as everybody may see it in the model picker, without its address and
+ * its key.
+ *
+ * What the model can do comes from three places: what its provider reported,
+ * the catalog, and the administrator's own choice about thinking. The level of
+ * thinking that is set in its options then becomes the default that clients
+ * show, unless the administrator chose a default level under Thinking. Clients
+ * send that default with each message, so without this step the catalog's
+ * default would replace what the administrator had set.
+ *
+ * @param row - The stored model, which isn't a router.
+ * @returns The model for the picker.
+ */
 function toPublic(row: ModelConfigRow): PublicModelConfig {
   const provider = getProvider(row.providerId);
   return {
@@ -35,10 +50,14 @@ function toPublic(row: ModelConfigRow): PublicModelConfig {
       row.providerId,
       row.model,
     ),
-    capabilities: resolveModelCapabilities(
-      row.discoveredCapabilities,
-      row.providerId,
-      row.model,
+    capabilities: withConfiguredReasoningDefault(
+      resolveModelCapabilities(
+        row.discoveredCapabilities,
+        row.providerId,
+        row.model,
+        row.reasoningOverride,
+      ),
+      row.providerOptions,
       row.reasoningOverride,
     ),
     hasProviderOptions:

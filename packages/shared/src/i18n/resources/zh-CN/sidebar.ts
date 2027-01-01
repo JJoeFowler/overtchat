@@ -155,6 +155,7 @@ export const sidebar: Translation["sidebar"] = {
     pinnedChatLabel: "已置顶对话",
     chatMenu: {
       share: "分享",
+      copy: "复制对话",
       moveToProject: "移动到项目",
       noProjectsYet: "你还没有创建任何项目。",
     },

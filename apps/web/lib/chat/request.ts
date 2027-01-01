@@ -23,6 +23,10 @@ const ChatRequestActionSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("edit"),
     targetUserMessageId: z.string().trim().min(1),
+    // The message before this one, or null at the start of a chat. It lets the
+    // server add a message whose first try never arrived. Older clients leave
+    // it out, and such an edit is then refused.
+    previousMessageId: z.string().trim().min(1).nullish(),
   }),
   z.object({
     type: z.literal("regenerate"),

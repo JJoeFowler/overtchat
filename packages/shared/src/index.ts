@@ -14,6 +14,7 @@ export * from "./search";
 export * from "./mcp";
 export * from "./mcp-tool-presentation";
 export * from "./voice";
+export * from "./built-in-prompts";
 export * from "./personalization";
 export * from "./memory-tools";
 export * from "./message-parts";

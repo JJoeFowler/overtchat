@@ -1,3 +1,4 @@
+import type { BuiltInPrompts } from "./built-in-prompts";
 import type { ModelCapabilities, ModelReasoningLevel } from "./models";
 import type { ProviderId, ApiFormat } from "./provider-catalog";
 
@@ -110,6 +111,8 @@ export interface AdminModelConfig {
   /** Null follows the catalog or saved detection; survives re-detection. */
   reasoningOverride: ReasoningOverride | null;
   systemPrompt: string | null;
+  /** Absent on servers that predate it. */
+  builtInPrompts?: BuiltInPrompts | null;
   providerOptions: Record<string, unknown> | null;
   toolCallingEnabled: boolean;
   enabled: boolean;

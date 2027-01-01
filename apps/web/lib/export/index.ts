@@ -36,6 +36,7 @@ export type ExportPayload = {
     minimumReplyWords: number;
     imageMaxSide: number;
     sendFullImages: boolean;
+    memoryLimit: number;
   };
   memories?: Array<{
     key: string;
@@ -120,6 +121,7 @@ export async function exportAllChats(userId: string): Promise<ExportPayload> {
         minimumReplyWords: userPersonalization.minimumReplyWords,
         imageMaxSide: userPersonalization.imageMaxSide,
         sendFullImages: userPersonalization.sendFullImages,
+        memoryLimit: userPersonalization.memoryLimit,
       })
       .from(userPersonalization)
       .where(eq(userPersonalization.userId, userId))

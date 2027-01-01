@@ -72,7 +72,6 @@ export type CallEndReason =
   | "no screen took the call over"
   | "left the app without a background call"
   | "changed the model"
-  | "changed the thinking level"
   | "signed out"
   | "the server changed"
   | "the call was over"
@@ -87,7 +86,7 @@ const UNEXPECTED_ENDS = new Set<CallEndReason>([
   "no screen took the call over",
 ]);
 
-type Client = Pick<OvertChatVoiceClient, "connect" | "close" | "setMuted" | "sendMessage" | "setActiveTurn" | "interrupt">;
+type Client = Pick<OvertChatVoiceClient, "connect" | "close" | "setMuted" | "sendMessage" | "setActiveTurn" | "interrupt" | "setReasoningLevel">;
 /**
  * What a call needs from outside.
  *
@@ -534,6 +533,9 @@ export class MobileVoiceSession {
     };
     line.client = this.deps.createClient(grant, callbacks, audio.forConnection());
     if (this.state.muted) line.client.setMuted(true);
+    // It may have been changed while the call was being set up.
+    if (this.options && this.options.reasoningLevel !== options.reasoningLevel)
+      void this.setReasoningLevel(this.options.reasoningLevel);
     void this.readEvents(line, grant, stream.body);
     let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -1183,6 +1185,21 @@ export class MobileVoiceSession {
       if (this.active()) this.patch({ pendingText: null, warning: i18n.t("chat.mobile.voice.messageNotConfirmed") });
       return false;
     } finally { this.pendingSend = false; }
+  }
+  /**
+   * Changes how much the model thinks, from the next answer on.
+   *
+   * The level is kept for the next connection of the same call as well. If the
+   * server doesn't take it for the running one, a warning says that it applies
+   * from the next call. No warning if the connection was replaced meanwhile,
+   * because the new one already has it.
+   */
+  async setReasoningLevel(reasoningLevel: ChatReasoningLevel): Promise<void> {
+    if (this.options) this.options = { ...this.options, reasoningLevel };
+    const client = this.line?.client;
+    if (!client || await client.setReasoningLevel(reasoningLevel)) return;
+    if (this.active() && this.line?.client === client)
+      this.patch({ warning: i18n.t("chat.effort.nextCall") });
   }
   /** For a new screen of a chat whose last call ended while nobody saw it. */
   showError = (error: string) => this.patch({ error });

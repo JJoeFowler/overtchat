@@ -1,5 +1,7 @@
 "use client";
 
+import type { BuiltInPrompts } from "@overtchat/shared";
+import { BuiltInPromptFields } from "./BuiltInPromptFields";
 import { useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -42,6 +44,11 @@ export interface AdvancedFieldsProps {
   catalogPricing?: CatalogModelPricing;
   onPricingChange: (next: ModelPricingDraft | null) => void;
   systemPrompt: string;
+  /**
+   * This model's own wording of the app's instructions; null keeps them all.
+   */
+  builtInPrompts: BuiltInPrompts | null;
+  onBuiltInPromptsChange: (next: BuiltInPrompts | null) => void;
   onSystemPromptChange: (next: string) => void;
   providerOptionsText: string;
   onProviderOptionsTextChange: (
@@ -57,6 +64,29 @@ export interface AdvancedFieldsProps {
   sharedOnly?: boolean;
 }
 
+/**
+ * The part of a model's settings that most people don't need: context window,
+ * system prompt, the app's own instructions, prices and extra options for the
+ * provider. It opens and closes with a button.
+ *
+ * @remarks
+ * The values belong to the parent, which saves them. Only whether the section
+ * is open is kept here.
+ *
+ * The extra options are JSON. They are checked while typing, and the error goes
+ * to the parent together with the text, so that it can refuse to save. Correct
+ * JSON is put in order when the person leaves the field, and not earlier,
+ * because that would move the cursor.
+ *
+ * @param props.contextWindow - The administrator's own limit in tokens, or null
+ *   to use what the provider says.
+ * @param props.contextWindowPlaceholder - What the provider or the catalog
+ *   says, shown in the empty field.
+ * @param props.pricing - The administrator's own prices, or null.
+ * @param props.systemPrompt - The model's system prompt.
+ * @param props.onBuiltInPromptsChange - Called with the new wording, or null
+ *   when nothing differs from the app's own any more.
+ */
 export function AdvancedFields({
   contextWindow,
   onContextWindowChange,
@@ -67,6 +97,8 @@ export function AdvancedFields({
   onPricingChange,
   systemPrompt,
   onSystemPromptChange,
+  builtInPrompts,
+  onBuiltInPromptsChange,
   providerOptionsText,
   onProviderOptionsTextChange,
   defaultOpen,
@@ -159,6 +191,7 @@ export function AdvancedFields({
               onChange={(e) => onSystemPromptChange(e.target.value)}
             />
           </SettingsRow>
+          <BuiltInPromptFields value={builtInPrompts} onChange={onBuiltInPromptsChange} />
 
           {!sharedOnly && (
             <PricingRow

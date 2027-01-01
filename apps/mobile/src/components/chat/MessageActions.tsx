@@ -92,6 +92,60 @@ export function MessageActions({
   );
 }
 
+/**
+ * Below a message of the person: copy it, change it, or send it as it is again.
+ * Each button is there only if its function is given, so the caller decides by
+ * leaving one out, for example while nothing can be sent.
+ *
+ * They are always visible, where a long press on the message also offers a
+ * menu. Sending again needs no way through the edit box.
+ *
+ * @param copied - Whether the message was copied a moment ago, which turns the
+ *   symbol into a check mark.
+ * @param onCopy - Missing for a message without text.
+ * @param onEdit - Opens the message for changes.
+ * @param onSendAgain - Sends the same text and files once more.
+ */
+export function UserMessageActions({
+  copied,
+  onCopy,
+  onEdit,
+  onSendAgain,
+}: {
+  copied: boolean;
+  onCopy?: () => void;
+  onEdit?: () => void;
+  onSendAgain?: () => void;
+}) {
+  const { colors } = useTheme();
+  const { t } = useTranslation();
+  const color = colors.mutedForeground;
+
+  return (
+    <View style={styles.userRow}>
+      {onCopy ? (
+        <IconButton
+          icon={copied ? "check" : "copy"}
+          onPress={onCopy}
+          color={color}
+          accessibilityLabel={copied ? t("common.states.copied") : t("chat.mobile.messages.copyMessage")}
+        />
+      ) : null}
+      {onEdit ? (
+        <IconButton icon="edit-3" onPress={onEdit} color={color} accessibilityLabel={t("chat.messages.editMessage")} />
+      ) : null}
+      {onSendAgain ? (
+        <IconButton
+          icon="refresh-cw"
+          onPress={onSendAgain}
+          color={color}
+          accessibilityLabel={t("chat.messages.sendAgain")}
+        />
+      ) : null}
+    </View>
+  );
+}
+
 function IconButton({
   icon,
   onPress,
@@ -118,6 +172,7 @@ function IconButton({
 
 const styles = StyleSheet.create({
   row: { flexDirection: "row", gap: 4, marginTop: 6 },
+  userRow: { flexDirection: "row", gap: 4, marginTop: -4 },
   btn: {
     width: 32,
     height: 32,

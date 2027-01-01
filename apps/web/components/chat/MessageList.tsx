@@ -42,6 +42,40 @@ import { MessageBubble } from "./MessageBubble";
 import { QuoteSelectionButton } from "./QuoteSelectionButton";
 import { useChatFind } from "./useChatFind";
 
+/**
+ * The scrolling list of a chat's messages, with the search in the chat and the
+ * button that quotes a selection.
+ *
+ * @remarks
+ * **Only what is near the screen is drawn,** because a chat can be very long.
+ * So each message's height is estimated first and measured once it's drawn, and
+ * what depends on the whole chat (forms, files, replaced emails) is collected
+ * here and not in the messages.
+ *
+ * **Scrolling:** the list starts at the end, one frame after the first drawing,
+ * when there are sizes to scroll by. It follows a growing reply only while the
+ * reader is at the end, within 80 pixels. A message that the person sends
+ * always brings them back to the end, even from far up. Reaching the top loads
+ * earlier messages, but not before the first scroll to the end, when the list
+ * is still at the top by accident. Earlier messages are added above without
+ * moving what is on screen, because positions are anchored to the end.
+ *
+ * **Searching** needs the whole chat, so opening the search loads everything
+ * that is missing. The bar says when the count isn't complete yet.
+ *
+ * An error is one more row after the last message. Below the last message there
+ * is at most one sign of activity: reconnecting, what the model is doing, or
+ * waiting.
+ *
+ * @param props.messages - The loaded messages, oldest first.
+ * @param props.streaming - Whether a reply is being written.
+ * @param props.configured - Whether messages can be sent now.
+ * @param props.storedStats - Numbers of replies that this browser remembers,
+ *   for messages that don't carry their own.
+ * @param props.onEdit - Sends a message again. Left out while that isn't
+ *   possible, which hides the buttons for it.
+ * @param props.onLoadAllOlderMessages - Loads the chat back to its start.
+ */
 export function MessageList({
   messages,
   streaming,
@@ -98,7 +132,7 @@ export function MessageList({
   onOpenUIAction?: (action: OpenUIAction) => void;
   /** Stages selected transcript text as a quote for the next message. */
   onQuote?: (text: string) => void;
-  onEdit: (id: string, text: string, files: FileUIPart[]) => void;
+  onEdit?: (id: string, text: string, files: FileUIPart[]) => void;
   onReconnect: () => void;
 }) {
   const { t } = useTranslation();
@@ -159,6 +193,11 @@ export function MessageList({
     },
   });
 
+  /**
+   * Sending this message again replaces only its own reply, so only for this
+   * one the message bubble doesn't ask first.
+   */
+  const lastUserMessageId = messages.findLast((message) => message.role === "user")?.id;
   // The newest reply keeps its actions on screen; a compaction marker after it
   // renders no bubble, so it does not count as newer.
   let lastBubbleIndex = messages.length - 1;
@@ -267,6 +306,7 @@ export function MessageList({
                       codeFiles={codeFiles}
                       replacedEmails={replacedEmails}
                       onEdit={onEdit}
+                      isLastUserMessage={message.id === lastUserMessageId}
                       speech={speech}
                       showStats={showStats}
                       stats={

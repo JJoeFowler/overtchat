@@ -31,10 +31,27 @@ export type ModelDraft = Pick<
   | "discoveredCapabilities"
   | "reasoningOverride"
   | "systemPrompt"
+  | "builtInPrompts"
   | "providerOptions"
   | "toolCallingEnabled"
   | "enabled"
 >;
+
+/**
+ * Makes the draft that the model editor works on, so that nothing changes until
+ * it is saved.
+ *
+ * From a saved model, exactly the editable fields are taken over. Each is named
+ * here one by one, so that fields which only the server sets, such as the id,
+ * never get into what is sent back. A new field has to be added here as well,
+ * because the server takes most missing fields as empty, and saving would clear
+ * them. `builtInPrompts` is an exception: a server that doesn't know it doesn't
+ * send it, and one that does leaves it unchanged when it is missing.
+ *
+ * @param model - The saved model, or nothing for a new one.
+ * @returns The draft. A new one is a chat model of OpenAI, with that provider's
+ *   address filled in, and tools and the model itself switched on.
+ */
 export function modelDraft(model?: SettingsModelConfig): ModelDraft {
   if (!model)
     return {
@@ -69,6 +86,7 @@ export function modelDraft(model?: SettingsModelConfig): ModelDraft {
     discoveredCapabilities,
     reasoningOverride,
     systemPrompt,
+    builtInPrompts,
     providerOptions,
     toolCallingEnabled,
     enabled,
@@ -87,6 +105,7 @@ export function modelDraft(model?: SettingsModelConfig): ModelDraft {
     discoveredCapabilities,
     reasoningOverride,
     systemPrompt,
+    builtInPrompts,
     providerOptions,
     toolCallingEnabled,
     enabled,

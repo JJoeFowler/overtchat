@@ -12,6 +12,7 @@ import {
 } from "@overtchat/shared/provider-catalog";
 import { useFormatLocale } from "@/components/I18nProvider";
 import { AdminGate } from "@/components/settings/AdminGate";
+import { BuiltInPromptFields } from "@/components/settings/BuiltInPromptFields";
 import {
   SettingsPage,
   Section,
@@ -83,6 +84,29 @@ function EditorScreen() {
     </SettingsPage>
   );
 }
+
+/**
+ * The form for one model, for a new one and for one that exists.
+ *
+ * Nothing is saved until "Save" is tapped, and leaving with changes asks first.
+ * `saved` is the text of the last saved draft, which is how changes are
+ * noticed. The provider's options, the context window and the prices keep what
+ * was typed beside the draft, since half a number or half a piece of JSON has
+ * no value yet. The first two are turned into values, and checked, when they
+ * are used. A price goes into the draft with every key, and an empty field
+ * counts as no number.
+ *
+ * What the server found out about a model belongs to its connection.
+ * `connection` therefore forgets it whenever the address, the key or the format
+ * changes. Another provider or kind of model clears the list of found models
+ * too, and typing another model clears what was found out about the last one.
+ *
+ * A new model becomes `created` once it is saved, and the form is locked then,
+ * so it can't be made twice. The app's own instructions are edited in
+ * `BuiltInPromptFields`, and saved with the rest.
+ *
+ * @param model - The model to change; undefined for a new one.
+ */
 function Editor({ model }: { model?: SettingsModelConfig }) {
   const { t } = useTranslation();
   const locale = useFormatLocale();
@@ -332,6 +356,11 @@ function Editor({ model }: { model?: SettingsModelConfig }) {
                 }
                 multiline
                 autoCapitalize="sentences"
+              />
+              <BuiltInPromptFields
+                editable={!busy}
+                value={draft.builtInPrompts ?? null}
+                onChange={(builtInPrompts) => patch({ builtInPrompts })}
               />
               <Field
                 editable={!busy}

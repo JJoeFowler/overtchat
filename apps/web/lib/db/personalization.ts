@@ -4,10 +4,9 @@ import { db } from "@/lib/db/client";
 import { memories, userPersonalization } from "@/lib/db/schema";
 import { personalizationContextUsage } from "@/lib/personalization/prompt";
 import {
-  MEMORY_ENTRY_LIMIT,
-  PERSONALIZATION_CONTEXT_BYTE_LIMIT,
   DEFAULT_IMAGE_MAX_SIDE,
   DEFAULT_MINIMUM_REPLY_WORDS,
+  DEFAULT_MEMORY_LIMIT,
   type Memory,
   type MemoryInput,
   type Personalization,
@@ -27,6 +26,7 @@ const DEFAULT_PERSONALIZATION: Personalization = {
   minimumReplyWords: DEFAULT_MINIMUM_REPLY_WORDS,
   imageMaxSide: DEFAULT_IMAGE_MAX_SIDE,
   sendFullImages: false,
+  memoryLimit: DEFAULT_MEMORY_LIMIT,
 };
 
 export class MemoryCapacityError extends Error {
@@ -55,6 +55,7 @@ export async function getPersonalization(
       minimumReplyWords: userPersonalization.minimumReplyWords,
       imageMaxSide: userPersonalization.imageMaxSide,
       sendFullImages: userPersonalization.sendFullImages,
+      memoryLimit: userPersonalization.memoryLimit,
     })
     .from(userPersonalization)
     .where(eq(userPersonalization.userId, userId))
@@ -89,7 +90,9 @@ export async function updatePersonalization(
       .from(memories)
       .where(eq(memories.userId, userId))
       .all();
-    assertCapacity(input, memoryRows);
+    const current = transactionPersonalization(tx, userId);
+    const next = { ...input, memoryLimit: input.memoryLimit ?? current.memoryLimit };
+    assertCapacity(next, memoryRows);
     return tx
       .insert(userPersonalization)
       .values({ userId, ...input })
@@ -105,6 +108,7 @@ export async function updatePersonalization(
         minimumReplyWords: userPersonalization.minimumReplyWords,
         imageMaxSide: userPersonalization.imageMaxSide,
         sendFullImages: userPersonalization.sendFullImages,
+        memoryLimit: userPersonalization.memoryLimit,
       })
       .get();
   });
@@ -289,7 +293,7 @@ function candidate(input: MemoryInput) {
 export function assertPersonalizationCapacity(
   personalization: Pick<
     Personalization,
-    "preferredName" | "occupation" | "about"
+    "preferredName" | "occupation" | "about" | "memoryLimit"
   >,
   rows: readonly { key: string; value: string }[],
 ) {
@@ -312,19 +316,19 @@ export function assertPersonalizationCapacity(
 function assertCapacity(
   personalization: Pick<
     Personalization,
-    "preferredName" | "occupation" | "about"
+    "preferredName" | "occupation" | "about" | "memoryLimit"
   >,
   rows: readonly { key: string; value: string }[],
 ) {
-  if (rows.length > MEMORY_ENTRY_LIMIT) {
+  const { bytes, limit, entryLimit } = personalizationContextUsage(personalization, rows);
+  if (rows.length > entryLimit) {
     throw new MemoryCapacityError(
-      `Memory is limited to ${MEMORY_ENTRY_LIMIT} entries.`,
+      `Memory is limited to ${entryLimit} entries. Raise the memory size in the personalization settings.`,
     );
   }
-  const { bytes } = personalizationContextUsage(personalization, rows);
-  if (bytes > PERSONALIZATION_CONTEXT_BYTE_LIMIT) {
+  if (bytes > limit) {
     throw new MemoryCapacityError(
-      `Personalization context is limited to ${PERSONALIZATION_CONTEXT_BYTE_LIMIT.toLocaleString()} UTF-8 bytes. Shorten your profile or memories.`,
+      `Personalization context is limited to ${limit.toLocaleString()} UTF-8 bytes. Shorten your profile or memories, or raise the memory size in the personalization settings.`,
     );
   }
 }
@@ -355,6 +359,7 @@ function transactionPersonalization(
         minimumReplyWords: userPersonalization.minimumReplyWords,
         imageMaxSide: userPersonalization.imageMaxSide,
         sendFullImages: userPersonalization.sendFullImages,
+        memoryLimit: userPersonalization.memoryLimit,
       })
       .from(userPersonalization)
       .where(eq(userPersonalization.userId, userId))

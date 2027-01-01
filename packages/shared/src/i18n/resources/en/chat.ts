@@ -14,6 +14,11 @@ export const chat = {
     scheduledTitle: "Started by the scheduled task “{{name}}”",
     scheduledLabel: "Scheduled task: {{name}}",
   },
+  effort: {
+    label: "How hard it thinks",
+    instant: "Instant",
+    nextCall: "The new level counts from the next call.",
+  },
   composer: {
     resumeVoicePlaceholder: "Resume voice to continue",
     replyPlaceholder: "Reply…",
@@ -171,6 +176,9 @@ export const chat = {
     closeShortcut: "Close (Esc)",
   },
   messages: {
+    sendAgain: "Send again",
+    sendAgainTitle: "Send this message again?",
+    sendAgainDescription: "The replies and messages after it will be removed and written anew.",
     loadingEarlier: "Loading earlier messages",
     loadEarlier: "Load earlier messages",
     scrollToBottom: "Scroll to bottom",
@@ -967,6 +975,9 @@ export const chat = {
       contextWindow: "Context window",
     },
     actions: {
+      copied: "Chat copied",
+      copyFailed: "Couldn't copy chat",
+      copyWhileReplying: "Wait for the reply to finish, then copy again.",
       renamed: "Renamed",
       renameTitle: "Rename chat",
       renameFailed: "Couldn't rename chat",

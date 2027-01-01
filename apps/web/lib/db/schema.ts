@@ -13,11 +13,14 @@ import {
   CHAT_GENERATION_STATUSES,
   CHAT_KINDS,
   DEFAULT_IMAGE_MAX_SIDE,
+  DEFAULT_MEMORY_LIMIT,
   DEFAULT_MINIMUM_REPLY_WORDS,
   SCHEDULED_TASK_RUN_STATUSES,
   SCHEDULED_TASK_RUN_TRIGGERS,
+  type BuiltInPrompts,
   type ChatGenerationStatus,
   type ChatKind,
+  type ChatReasoningLevel,
   type ModelCapabilities,
   type ScheduledTaskRunStatus,
   type ScheduledTaskRunTrigger,
@@ -250,15 +253,21 @@ export const userPersonalization = sqliteTable("user_personalization", {
   preferredName: text("preferred_name"),
   occupation: text("occupation"),
   about: text("about"),
+  // In words. 0 means that there is no minimum.
   minimumReplyWords: integer("minimum_reply_words")
     .default(DEFAULT_MINIMUM_REPLY_WORDS)
     .notNull(),
+  // In pixels, for photos added from now on. Each photo keeps the limit it was
+  // added with, in `uploads`.
   imageMaxSide: integer("image_max_side")
     .default(DEFAULT_IMAGE_MAX_SIDE)
     .notNull(),
+  // Photos are sent as they are. The limit above is kept for when it is off.
   sendFullImages: integer("send_full_images", { mode: "boolean" })
     .default(false)
     .notNull(),
+  // In bytes, for the profile and all memories together.
+  memoryLimit: integer("memory_limit").default(DEFAULT_MEMORY_LIMIT).notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
     .notNull(),
@@ -949,6 +958,8 @@ export const modelConfigs = sqliteTable(
       mode: "json",
     }).$type<ReasoningOverride>(),
     systemPrompt: text("system_prompt"),
+    // The app's own instructions that this model gets in other words.
+    builtInPrompts: text("built_in_prompts", { mode: "json" }).$type<BuiltInPrompts>(),
     providerOptions: text("provider_options", { mode: "json" }).$type<
       Record<string, unknown>
     >(),
@@ -1210,6 +1221,8 @@ export const voiceSessions = sqliteTable("voice_sessions", {
   userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
   authSessionId: text("auth_session_id").notNull().references(() => session.id, { onDelete: "cascade" }),
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  // Chosen during the call. Until then, the level in its ticket counts.
+  reasoningLevel: text("reasoning_level").$type<ChatReasoningLevel>(),
 });
 
 // How long both sides of one call spoke. The device sends its totals again and

@@ -163,6 +163,7 @@ export const sidebar = {
     pinnedChatLabel: "Angehefteter Chat",
     chatMenu: {
       share: "Teilen",
+      copy: "Chat kopieren",
       moveToProject: "In Projekt verschieben",
       noProjectsYet: "Du hast noch keine Projekte erstellt.",
     },

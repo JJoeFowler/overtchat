@@ -59,6 +59,7 @@ raw.exec(`
     about TEXT,
     minimum_reply_words INTEGER DEFAULT 200 NOT NULL,
     image_max_side INTEGER DEFAULT 1536 NOT NULL,
+    memory_limit INTEGER DEFAULT 4096 NOT NULL,
     send_full_images INTEGER DEFAULT false NOT NULL,
     created_at INTEGER NOT NULL DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)),
     updated_at INTEGER NOT NULL DEFAULT (cast(unixepoch('subsecond') * 1000 as integer))
@@ -371,6 +372,7 @@ describe("native export/import compatibility", () => {
       about: "Builds self-hosted software.",
       minimumReplyWords: 350,
       imageMaxSide: 1_024,
+      memoryLimit: 4_096,
       sendFullImages: true,
     });
     expect(payload.memories).toMatchObject([
@@ -387,7 +389,7 @@ describe("native export/import compatibility", () => {
         .prepare(
           `SELECT enabled, preferred_name AS preferredName,
                   occupation, about, minimum_reply_words AS minimumReplyWords,
-               image_max_side AS imageMaxSide,
+                  image_max_side AS imageMaxSide, memory_limit AS memoryLimit,
                   send_full_images AS sendFullImages
            FROM user_personalization WHERE user_id = ?`,
         )
@@ -399,6 +401,7 @@ describe("native export/import compatibility", () => {
       about: "Builds self-hosted software.",
       minimumReplyWords: 350,
       imageMaxSide: 1_024,
+      memoryLimit: 4_096,
       sendFullImages: 1,
     });
     expect(

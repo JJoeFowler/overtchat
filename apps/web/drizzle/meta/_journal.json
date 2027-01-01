@@ -330,6 +330,13 @@
       "when": 1798718896095,
       "tag": "0046_voice_speaking",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1798733742777,
+      "tag": "0047_memory_size_and_instructions",
+      "breakpoints": true
     }
   ]
 }

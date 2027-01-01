@@ -133,6 +133,7 @@ export function AppDrawer({
   const { data: projects } = useProjects();
   const { data: capabilities } = useCapabilities();
   const pinningSupported = capabilities?.capabilities.chatPinning === true;
+  const copyable = capabilities?.capabilities.chatMarkdownExport === true;
   const scheduledTasksSupported = useScheduledTasksSupported();
   const { data: scheduledRuns } = useScheduledTaskActivity();
   // Chats that finished scheduled runs wrote and nobody has opened.
@@ -548,10 +549,12 @@ export function AppDrawer({
                         isActive={entry.isActive}
                         indented
                         onTap={openChat}
+                        onCopy={chatActions.copyChat}
                         onRename={chatActions.openRename}
                         onPin={chatActions.togglePin}
                         pinPending={chatActions.pinPending}
                         pinningSupported={pinningSupported}
+                        copyable={copyable}
                         unread={unreadChats.has(entry.chat.id)}
                         onMove={chatActions.openMove}
                         onDelete={chatActions.openDeleteConfirm}
@@ -598,10 +601,12 @@ export function AppDrawer({
                         item={entry.chat}
                         isActive={entry.isActive}
                         onTap={openChat}
+                        onCopy={chatActions.copyChat}
                         onRename={chatActions.openRename}
                         onPin={chatActions.togglePin}
                         pinPending={chatActions.pinPending}
                         pinningSupported={pinningSupported}
+                        copyable={copyable}
                         unread={unreadChats.has(entry.chat.id)}
                         onMove={chatActions.openMove}
                         onDelete={chatActions.openDeleteConfirm}
@@ -818,10 +823,12 @@ function ChatRow({
   isActive,
   indented = false,
   onTap,
+  onCopy,
   onRename,
   onPin,
   pinPending,
   pinningSupported,
+  copyable,
   unread = false,
   onMove,
   onDelete,
@@ -830,10 +837,12 @@ function ChatRow({
   isActive: boolean;
   indented?: boolean;
   onTap: (item: ChatListItem) => void;
+  onCopy: (item: ChatListItem) => void;
   onRename: (item: ChatListItem) => void;
   onPin: (item: ChatListItem) => void;
   pinPending: boolean;
   pinningSupported: boolean;
+  copyable: boolean;
   /** A reply or a scheduled result here has not been seen. */
   unread?: boolean;
   onMove: (item: ChatListItem) => void;
@@ -916,12 +925,14 @@ function ChatRow({
         pinned={!!item.pinned}
         pinPending={pinPending}
         pinningSupported={pinningSupported}
+        copyable={copyable}
         onClose={menu.close}
         onSelect={(action) => {
-          if (action === "rename") onRename(item);
+          if (action === "copy") onCopy(item);
+          else if (action === "rename") onRename(item);
           else if (action === "pin" || action === "unpin") onPin(item);
           else if (action === "move") onMove(item);
-          else onDelete(item);
+          else if (action === "delete") onDelete(item);
         }}
       />
     </View>

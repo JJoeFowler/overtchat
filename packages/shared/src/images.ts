@@ -97,6 +97,49 @@ export function imageOptionsFromMetadata(
   };
 }
 
+/**
+ * What a message of the person carries when it asks for a picture. The reply
+ * says it too, but a message that never reached the server has no reply, and
+ * sending it again has to ask for the picture once more.
+ *
+ * @param options - The size and quality that were asked for, or undefined for a
+ *   normal message.
+ * @returns The metadata for the message, in the form that
+ *   `imageOptionsFromMetadata` reads. Undefined for a normal message.
+ */
+export function imageRequestMetadata(
+  options: ImageGenerationOptions | undefined,
+): { imageGeneration: ImageGenerationOptions } | undefined {
+  return options && { imageGeneration: options };
+}
+
+/**
+ * Finds out whether one of the person's messages asked for a picture, so that
+ * sending it again asks for one too.
+ *
+ * The message itself is asked first. Messages from before it carried this are
+ * recognized by their reply. Only a reply counts there: if the message was
+ * never answered, the next one can be another message of the person, and what
+ * that one asked for says nothing about this one.
+ *
+ * @param messages - The messages of the chat, oldest first.
+ * @param messageId - The message that is sent again.
+ * @returns The size and quality, or undefined if no picture was asked for or
+ *   the message isn't there.
+ */
+export function imageRequestOf(
+  messages: readonly { id: string; role: string; metadata?: unknown }[],
+  messageId: string,
+): ImageGenerationOptions | undefined {
+  const index = messages.findIndex((message) => message.id === messageId);
+  if (index < 0) return undefined;
+  const next = messages[index + 1];
+  return (
+    imageOptionsFromMetadata(messages[index].metadata) ??
+    (next?.role === "assistant" ? imageOptionsFromMetadata(next.metadata) : undefined)
+  );
+}
+
 /** Only render or reattach authenticated local image outputs. */
 export function isGeneratedImage(image: unknown): image is GeneratedImage {
   if (!image || typeof image !== "object") return false;

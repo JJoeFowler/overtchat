@@ -3,6 +3,8 @@ import {
   ABOUT_MAX_LENGTH,
   IMAGE_MAX_SIDE_LIMIT,
   IMAGE_MAX_SIDE_MINIMUM,
+  MEMORY_LIMIT_MAXIMUM,
+  MEMORY_LIMIT_MINIMUM,
   MEMORY_KEY_MAX_LENGTH,
   MEMORY_VALUE_MAX_LENGTH,
   MINIMUM_REPLY_WORDS_LIMIT,
@@ -12,16 +14,18 @@ import {
 
 export {
   ABOUT_MAX_LENGTH,
-  MEMORY_ENTRY_LIMIT,
   DEFAULT_IMAGE_MAX_SIDE,
   DEFAULT_MINIMUM_REPLY_WORDS,
   IMAGE_MAX_SIDE_LIMIT,
   IMAGE_MAX_SIDE_MINIMUM,
+  DEFAULT_MEMORY_LIMIT,
+  MEMORY_LIMIT_MAXIMUM,
+  MEMORY_LIMIT_MINIMUM,
+  memoryEntryLimit,
   MEMORY_KEY_MAX_LENGTH,
   MEMORY_VALUE_MAX_LENGTH,
   MINIMUM_REPLY_WORDS_LIMIT,
   OCCUPATION_MAX_LENGTH,
-  PERSONALIZATION_CONTEXT_BYTE_LIMIT,
   PREFERRED_NAME_MAX_LENGTH,
 } from "@overtchat/shared";
 export type {
@@ -64,6 +68,12 @@ export const PersonalizationInputSchema = z.object({
     .max(IMAGE_MAX_SIDE_LIMIT)
     .optional(),
   sendFullImages: z.boolean().optional(),
+  memoryLimit: z
+    .number()
+    .int()
+    .min(MEMORY_LIMIT_MINIMUM)
+    .max(MEMORY_LIMIT_MAXIMUM)
+    .optional(),
 });
 
 export const MemoryInputSchema = z.object({

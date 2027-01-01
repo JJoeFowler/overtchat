@@ -120,7 +120,7 @@ export async function POST(request: Request) {
       messages: [{ id: turnId, role: "user", parts: [{ type: "text", text }] }],
       modelConfigId: ticket.modelConfigId, chatId: ticket.chatId, projectId: ticket.projectId,
       clientRequestId: turnId, webSearchEnabled: ticket.webSearchEnabled, forceSearch: false,
-      timeZone: ticket.timeZone, reasoningLevel: ticket.reasoningLevel ?? "default",
+      timeZone: ticket.timeZone, reasoningLevel: principal.reasoningLevel ?? ticket.reasoningLevel ?? "default",
       action: { type: "submit" }, temporary: false, responseStyle: "voice",
       // What the web and phone apps send with a typed message, so that both
       // kinds of turn start with the same tools and instructions.

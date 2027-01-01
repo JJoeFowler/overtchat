@@ -21,6 +21,20 @@ import { removeModelFromRouters } from "@/lib/db/modelRouters";
 export type { ModelConfigInput };
 export type ModelConfigRow = typeof modelConfigs.$inferSelect;
 
+/**
+ * A model as the administrator's pages get it: everything that is stored about
+ * it, with its address, its key and the app's instructions in the
+ * administrator's own words.
+ *
+ * Some values come twice: as they were set or found, and as they hold in the
+ * end (`resolved…`). The form shows the second while the first is empty.
+ *
+ * It contains secrets and is only for administrators; others get the result of
+ * `toPublic`.
+ *
+ * @param row - The stored model.
+ * @returns The model for the settings, with times in milliseconds.
+ */
 export function toAdminModelConfig(row: ModelConfigRow): AdminModelConfig {
   return {
     id: row.id,
@@ -56,6 +70,7 @@ export function toAdminModelConfig(row: ModelConfigRow): AdminModelConfig {
       row.reasoningOverride,
     ),
     systemPrompt: row.systemPrompt,
+    builtInPrompts: row.builtInPrompts,
     providerOptions: row.providerOptions,
     toolCallingEnabled: row.toolCallingEnabled,
     enabled: row.enabled,

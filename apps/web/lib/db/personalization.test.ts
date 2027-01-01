@@ -24,6 +24,7 @@ raw.exec(`
     about TEXT,
     minimum_reply_words INTEGER DEFAULT 200 NOT NULL,
     image_max_side INTEGER DEFAULT 1536 NOT NULL,
+    memory_limit INTEGER DEFAULT 4096 NOT NULL,
     send_full_images INTEGER DEFAULT false NOT NULL,
     created_at INTEGER NOT NULL DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)),
     updated_at INTEGER NOT NULL DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)),
@@ -67,6 +68,7 @@ describe("personalization persistence", () => {
       about: null,
       minimumReplyWords: 200,
       imageMaxSide: 1_536,
+      memoryLimit: 4_096,
       sendFullImages: false,
     };
     await expect(service.getPersonalization("user-a")).resolves.toEqual(
@@ -101,6 +103,7 @@ describe("personalization persistence", () => {
       about: "Builds self-hosted software.",
       minimumReplyWords: 500,
       imageMaxSide: 1_024,
+      memoryLimit: 4_096,
       sendFullImages: true,
     });
     // Act: an app from before these settings saves the profile without them.
@@ -189,6 +192,7 @@ describe("personalization persistence", () => {
       about: "Builds self-hosted software.",
       minimumReplyWords: 500,
       imageMaxSide: 1_024,
+      memoryLimit: 4_096,
       sendFullImages: true,
     });
     expect(snapshot.contextUsage.bytes).toBeLessThanOrEqual(

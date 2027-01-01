@@ -29,7 +29,7 @@ vi.mock("react-native-popover-view", () => ({
   PopoverPlacement: { TOP: "top" },
 }));
 
-import { MessageActions } from "./MessageActions";
+import { MessageActions, UserMessageActions } from "./MessageActions";
 import { MessageMenu } from "./MessageMenu";
 
 const FORK_LABEL = "Fork from this response";
@@ -129,4 +129,23 @@ it("keeps copy and edit in the menu for the user's own message", async () => {
   await act(async () => items[1].click());
   expect(onSelect).toHaveBeenCalledExactlyOnceWith("edit");
   expect(onClose).toHaveBeenCalledOnce();
+});
+
+/**
+ * Two buttons with two similar jobs stand side by side. If they were swapped, a
+ * tap on "Edit" would send the message.
+ */
+it("offers to edit a message of one's own or send it again", async () => {
+  // Arrange: the buttons of a message that can be sent now.
+  const onEdit = vi.fn();
+  const onSendAgain = vi.fn();
+  await render(<UserMessageActions copied={false} onCopy={vi.fn()} onEdit={onEdit} onSendAgain={onSendAgain} />);
+
+  // Act: one tap on each.
+  await act(async () => button("Edit message")!.click());
+  await act(async () => button("Send again")!.click());
+
+  // Assert: each did its own job, once.
+  expect(onEdit).toHaveBeenCalledOnce();
+  expect(onSendAgain).toHaveBeenCalledOnce();
 });

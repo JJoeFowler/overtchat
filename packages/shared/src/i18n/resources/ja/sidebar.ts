@@ -156,6 +156,7 @@ export const sidebar: Translation["sidebar"] = {
     pinnedChatLabel: "ピン留めしたチャット",
     chatMenu: {
       share: "共有",
+      copy: "チャットをコピー",
       moveToProject: "プロジェクトに移動",
       noProjectsYet: "まだプロジェクトを作成していません。",
     },

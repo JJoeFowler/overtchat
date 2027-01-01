@@ -3,6 +3,8 @@ import {
   ABOUT_MAX_LENGTH,
   IMAGE_MAX_SIDE_LIMIT,
   IMAGE_MAX_SIDE_MINIMUM,
+  MEMORY_LIMIT_MAXIMUM,
+  MEMORY_LIMIT_MINIMUM,
   MINIMUM_REPLY_WORDS_LIMIT,
   OCCUPATION_MAX_LENGTH,
   PREFERRED_NAME_MAX_LENGTH,
@@ -78,6 +80,8 @@ export function PersonalizationProfile({
   const savedSendFull = personalization.sendFullImages as boolean | undefined;
   const [imageMaxSide, setImageMaxSide] = useState(String(savedMaxSide ?? ""));
   const [sendFullImages, setSendFullImages] = useState(savedSendFull);
+  const savedMemory = personalization.memoryLimit as number | undefined;
+  const [memoryLimit, setMemoryLimit] = useState(String(savedMemory ?? ""));
   const [error, setError] = useState("");
 
   const newMinimum =
@@ -86,6 +90,10 @@ export function PersonalizationProfile({
     imageMaxSide === ""
       ? savedMaxSide
       : Math.max(Number(imageMaxSide), IMAGE_MAX_SIDE_MINIMUM);
+  const newMemory =
+    memoryLimit === ""
+      ? savedMemory
+      : Math.max(Number(memoryLimit), MEMORY_LIMIT_MINIMUM);
   const changed =
     enabled !== personalization.enabled ||
     preferredName.trim() !== (personalization.preferredName ?? "") ||
@@ -93,6 +101,7 @@ export function PersonalizationProfile({
     about.trim() !== (personalization.about ?? "") ||
     newMinimum !== savedMinimum ||
     newMaxSide !== savedMaxSide ||
+    newMemory !== savedMemory ||
     sendFullImages !== savedSendFull;
 
   /**
@@ -111,6 +120,7 @@ export function PersonalizationProfile({
         minimumReplyWords: newMinimum,
         imageMaxSide: newMaxSide,
         sendFullImages,
+        memoryLimit: newMemory,
       });
       toastSuccess(t("personalization.profile.savedToast"));
     } catch (cause) {
@@ -216,6 +226,26 @@ export function PersonalizationProfile({
             }}
             maxLength={String(MINIMUM_REPLY_WORDS_LIMIT).length}
             placeholder={String(savedMinimum)}
+            numeric
+          />
+        </>
+      ) : null}
+      {savedMemory !== undefined ? (
+        <>
+          <PersonalizationDivider />
+          <ProfileField
+            label={t("personalization.profile.memoryLimit.title")}
+            description={t("personalization.profile.memoryLimit.description")}
+            value={memoryLimit}
+            onChangeText={(next) => {
+              const digits = next.replace(/\D/g, "");
+              setMemoryLimit(
+                digits && String(Math.min(Number(digits), MEMORY_LIMIT_MAXIMUM)),
+              );
+              setError("");
+            }}
+            maxLength={String(MEMORY_LIMIT_MAXIMUM).length}
+            placeholder={String(savedMemory)}
             numeric
           />
         </>

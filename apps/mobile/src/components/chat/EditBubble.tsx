@@ -6,6 +6,19 @@ import type { TextInputInstance } from "react-native";
 import { useTheme } from "@/lib/theme";
 import { AttachmentChip } from "./AttachmentChip";
 
+/**
+ * Takes the place of a message of the person's while it is being changed. The
+ * text and the attached files are copied into its own state, so that Cancel
+ * leaves the message as it was. Files can be removed but not added.
+ *
+ * The text box takes the focus by itself, one frame after the first drawing.
+ *
+ * @param initialText - The message's text.
+ * @param initialFiles - Its files.
+ * @param onSave - Gets the trimmed text and the files that are left, also when
+ *   nothing was changed.
+ * @param onCancel - Closes the box without a change.
+ */
 export function EditBubble({
   initialText,
   initialFiles,
@@ -29,9 +42,9 @@ export function EditBubble({
   }, []);
 
   const nextText = draft.trim();
-  const dirty =
-    nextText !== initialText.trim() || files.length !== initialFiles.length;
-  const canSend = dirty && (nextText.length > 0 || files.length > 0);
+  // Sending without a change is allowed, see `MessageBubble`. Only an empty
+  // message can't be sent.
+  const canSend = nextText.length > 0 || files.length > 0;
 
   function send() {
     if (!canSend) return;

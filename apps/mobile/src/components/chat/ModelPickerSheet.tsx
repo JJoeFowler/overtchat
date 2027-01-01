@@ -1,3 +1,4 @@
+import { reasoningLabel } from "@/lib/chat/effort";
 import { Ionicons } from "@expo/vector-icons";
 import {
   BottomSheetBackdrop,
@@ -582,25 +583,6 @@ export function reasoningOptionsForControls(
     options.push("on", "off");
   }
   return [...new Set(options)];
-}
-
-const REASONING_LABEL_KEYS = {
-  default: "chat.mobile.modelPicker.reasoningDefault",
-  off: "models.thinking.levels.off",
-  on: "models.thinking.levels.on",
-  minimal: "models.thinking.levels.minimal",
-  low: "models.thinking.levels.low",
-  medium: "models.thinking.levels.medium",
-  high: "models.thinking.levels.high",
-  xhigh: "models.thinking.levels.xhigh",
-  max: "models.thinking.levels.max",
-} as const;
-
-export function reasoningLabel(
-  level: ChatReasoningLevel,
-  t: TFunction,
-): string {
-  return t(REASONING_LABEL_KEYS[level]);
 }
 
 function ModelRow({

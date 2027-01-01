@@ -4,6 +4,8 @@ import {
   codeExecutionFiles,
   groupMessageParts,
   imageOptionsFromMetadata,
+  imageRequestMetadata,
+  imageRequestOf,
   type CodeExecutionPart,
   type MessageSegment,
 } from "@overtchat/shared";
@@ -73,6 +75,27 @@ describe("groupMessageParts", () => {
     expect(imageOptionsFromMetadata({ imageGeneration: { size: "invalid", quality: "invalid" } })).toEqual({ size: "auto", quality: "auto" });
     expect(imageOptionsFromMetadata(undefined)).toBeUndefined();
     expect(imageOptionsFromMetadata({ stats: {} })).toBeUndefined();
+  });
+
+  /**
+   * A message that never arrived has no reply that could say what was asked for,
+   * so the message has to say it itself.
+   *
+   * Catches: a picture request that becomes a normal message when it is sent
+   * again, and a text message that becomes one because of the message after it.
+   */
+  it("finds out whether a message asked for a picture, with a reply or without", () => {
+    const options = { size: "1024x1024", quality: "high" } as const;
+    const user = (id: string, asked = false): UIMessage =>
+      ({ id, role: "user", parts: [], ...(asked ? { metadata: imageRequestMetadata(options) } : {}) });
+    const reply = (metadata?: object): UIMessage => ({ id: "r", role: "assistant", parts: [], metadata });
+
+    expect(imageRequestOf([user("a", true)], "a")).toEqual(options);
+    expect(imageRequestOf([user("a"), reply({ imageGeneration: options })], "a")).toEqual(options);
+    expect(imageRequestOf([user("a"), reply()], "a")).toBeUndefined();
+    expect(imageRequestOf([user("a"), user("b", true)], "a")).toBeUndefined();
+    expect(imageRequestOf([user("a", true)], "gone")).toBeUndefined();
+    expect(imageRequestMetadata(undefined)).toBeUndefined();
   });
 
   it("renders image operations as inline artifacts in their original order", () => {

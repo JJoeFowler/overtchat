@@ -54,6 +54,52 @@ describe("foreground voice lifecycle", () => {
     expect(h.session.getSnapshot().error).toBeNull();
     await h.session.end("pressed End in the chat");
   });
+  /**
+   * Somebody who wants the model to think harder in the middle of a call must
+   * not lose the call for it.
+   */
+  it("changes the level of thinking without ending the call", async () => {
+    // Arrange: a call that listens.
+    const h = harness();
+    await h.session.start(options);
+    h.callbacks().onStatus("listening");
+    // Act: another level.
+    await h.session.setReasoningLevel("high");
+    // Assert: it was sent to the running call, and nothing on the screen
+    // changed.
+    expect(h.client.setReasoningLevel).toHaveBeenCalledWith("high");
+    expect(h.client.close).not.toHaveBeenCalled();
+    expect(h.session.getSnapshot()).toMatchObject({ status: "listening", warning: null });
+
+    // Act: a server that doesn't take it, such as an older one.
+    h.client.setReasoningLevel.mockResolvedValueOnce(false);
+    await h.session.setReasoningLevel("low");
+    // Assert: the person is told, because the call would otherwise go on at the
+    // old level without a word.
+    expect(h.session.getSnapshot().warning).toBeTruthy();
+    await h.session.end("pressed End in the chat");
+  });
+  /**
+   * Setting up a call can take a moment, and the level can be changed on the
+   * screen meanwhile. The request with the old level is already on its way by
+   * then, and there is no client yet that could take the new one.
+   */
+  it("keeps a level that was chosen while the call was being set up", async () => {
+    // Arrange: a server whose answer to the first request waits for the test.
+    const h = harness();
+    let answer!: (response: Response) => void;
+    h.request.mockImplementationOnce(() => new Promise<Response>((resolve) => { answer = resolve; }));
+    const starting = h.session.start(options);
+    await vi.waitFor(() => expect(h.request).toHaveBeenCalled());
+    // Act: the level changes before the answer comes.
+    await h.session.setReasoningLevel("high");
+    answer(Response.json({ ...grant }));
+    await starting;
+    // Assert: it is sent once, as soon as there is a client. Without that, the
+    // call would run at a level that the screen doesn't show.
+    expect(h.client.setReasoningLevel).toHaveBeenCalledExactlyOnceWith("high");
+    await h.session.end("pressed End in the chat");
+  });
   it("releases a lease when the realtime socket never connects", async () => {
     vi.useFakeTimers();
     const h = harness();

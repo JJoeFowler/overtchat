@@ -1,6 +1,5 @@
 import {
-  MEMORY_ENTRY_LIMIT,
-  PERSONALIZATION_CONTEXT_BYTE_LIMIT,
+  memoryEntryLimit,
   type Personalization,
 } from "./schema";
 
@@ -99,15 +98,15 @@ export function personalizationSystemPrompt(
 export function personalizationContextUsage(
   personalization: Pick<
     Personalization,
-    "preferredName" | "occupation" | "about"
+    "preferredName" | "occupation" | "about" | "memoryLimit"
   >,
   rows: readonly PromptMemory[],
 ) {
   const context = personalizationSystemPrompt(personalization, rows) ?? "";
   return {
     bytes: new TextEncoder().encode(context).byteLength,
-    limit: PERSONALIZATION_CONTEXT_BYTE_LIMIT,
+    limit: personalization.memoryLimit,
     entries: rows.length,
-    entryLimit: MEMORY_ENTRY_LIMIT,
+    entryLimit: memoryEntryLimit(personalization.memoryLimit),
   };
 }

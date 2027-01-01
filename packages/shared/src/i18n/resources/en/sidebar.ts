@@ -160,6 +160,7 @@ export const sidebar = {
     pinnedChatLabel: "Pinned chat",
     chatMenu: {
       share: "Share",
+      copy: "Copy chat",
       moveToProject: "Move to project",
       noProjectsYet: "You haven't created any projects yet.",
     },

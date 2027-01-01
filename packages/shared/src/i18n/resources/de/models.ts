@@ -313,6 +313,19 @@ export const models = {
     reservedExtraParam: "{{key}} kann nicht in zusätzlichen Bildparametern festgelegt werden.",
     extraParamsTooLarge: "Zusätzliche Bildparameter dürfen höchstens 16 KiB groß sein.",
   },
+  builtInPrompts: {
+    title: "Eigene Anweisungen der App",
+    description:
+      "Die App fügt diese Texte bei Bedarf zu deinem System-Prompt hinzu. Ändere sie für dieses Modell, oder leere ein Feld, um nichts zu senden. Auch dein Profil, die Erinnerungen, die gewünschte Antwortlänge, das Projekt, Skills und das Datum werden hinzugefügt.",
+    reset: "Text der App verwenden",
+    parts: {
+      voice: "Gesprochene Antworten",
+      webSearch: "Websuche",
+      documents: "Dokumente",
+      codeExecution: "Code ausführen",
+      images: "Bilder erstellen",
+    },
+  },
   advanced: {
     title: "Erweitert",
     description: "Optionale Prompt- und anbieterspezifische Verhaltensweisen für dieses Modell.",

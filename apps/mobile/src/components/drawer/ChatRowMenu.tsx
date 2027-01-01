@@ -12,6 +12,7 @@ export type ChatRowAction =
   | "pin"
   | "unpin"
   | "share"
+  | "copy"
   | "rename"
   | "move"
   | "delete";
@@ -20,6 +21,7 @@ type ChatRowActionLabelKey =
   | "sidebar.chat.pin"
   | "sidebar.chat.unpin"
   | "sidebar.mobile.chatMenu.share"
+  | "sidebar.mobile.chatMenu.copy"
   | "common.actions.rename"
   | "sidebar.mobile.chatMenu.moveToProject"
   | "common.actions.delete";
@@ -35,6 +37,7 @@ const ACTION_META: Record<
   pin: { labelKey: "sidebar.chat.pin", icon: "bookmark" },
   unpin: { labelKey: "sidebar.chat.unpin", icon: "bookmark" },
   share: { labelKey: "sidebar.mobile.chatMenu.share", icon: "share" },
+  copy: { labelKey: "sidebar.mobile.chatMenu.copy", icon: "copy" },
   rename: { labelKey: "common.actions.rename", icon: "edit-3" },
   move: { labelKey: "sidebar.mobile.chatMenu.moveToProject", icon: "folder" },
   delete: { labelKey: "common.actions.delete", icon: "trash-2", destructive: true },
@@ -42,8 +45,17 @@ const ACTION_META: Record<
 
 /**
  * Per-chat action popover shared by the drawer rows (long press) and the chat
- * header kebab. `shareable` adds the Share row; `disabledActions` greys out
- * actions that would conflict with an in-flight response.
+ * header kebab. `shareable` adds the Share row and `copyable` the Copy chat
+ * row; `disabledActions` greys out actions that would conflict with an
+ * in-flight response.
+ *
+ * The order is always the same: pin, share, copy, rename, move, delete.
+ *
+ * @param title - The chat's title, shown on top unless it is empty.
+ * @param pinned - Turns "Pin" into "Unpin".
+ * @param pinPending - Whether a pin is on its way to the server.
+ * @param copyable - Whether the server can give a chat as Markdown.
+ * @param onSelect - Gets the chosen action; the menu itself does nothing.
  */
 export function ChatRowMenu({
   from,
@@ -52,6 +64,7 @@ export function ChatRowMenu({
   pinned,
   pinPending,
   pinningSupported,
+  copyable = false,
   shareable = false,
   disabledActions,
   onSelect,
@@ -63,6 +76,7 @@ export function ChatRowMenu({
   pinned: boolean;
   pinPending: boolean;
   pinningSupported: boolean;
+  copyable?: boolean;
   shareable?: boolean;
   disabledActions?: readonly ChatRowAction[];
   onSelect: (action: ChatRowAction) => void;
@@ -71,6 +85,7 @@ export function ChatRowMenu({
   const { colors, radii, fonts } = useTheme();
   const { t } = useTranslation();
   const actions: ChatRowAction[] = ["rename", "move", "delete"];
+  if (copyable) actions.unshift("copy");
   if (shareable) actions.unshift("share");
   if (pinningSupported) actions.unshift(pinned ? "unpin" : "pin");
   const heading = title?.trim() || "";
