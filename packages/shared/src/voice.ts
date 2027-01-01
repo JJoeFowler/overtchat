@@ -12,6 +12,8 @@ export interface VoiceSessionGrant {
   chatId: string;
   endpoint: typeof VOICE_REALTIME_PATH;
   voice: string;
+  /** How often the event stream shows that it is alive. Older servers don't say. */
+  heartbeatMs?: number;
 }
 
 export interface VoiceCapability {

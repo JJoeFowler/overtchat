@@ -21,6 +21,9 @@ vi.mock("@/lib/db/modelConfigs", () => ({
 vi.mock("@/lib/providers/server/model-catalog", () => ({
   resolveModelContextWindow: mocks.resolveModelContextWindow,
   resolveModelCapabilities: mocks.resolveModelCapabilities,
+  // These models aren't in the catalog, so only what is stored about them
+  // counts.
+  catalogCapabilitiesFor: () => undefined,
 }));
 
 import { GET, POST } from "./route";

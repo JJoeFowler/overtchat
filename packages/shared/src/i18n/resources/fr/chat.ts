@@ -557,8 +557,12 @@ export const chat: Translation["chat"] = {
     tpsValue: "{{value}} tokens/s",
   },
   voice: {
+    silentMicrophone:
+      "Aucun son n’est encore parvenu de votre microphone. Si vous avez parlé, vérifiez qu’il est activé et autorisé, et que le bon est sélectionné.",
     status: {
       connecting: "Connexion",
+      reconnecting: "Reconnexion…",
+      disconnected: "Pas de connexion",
       userSpeaking: "À votre écoute",
       thinking: "Réflexion",
       assistantSpeaking: "L’assistant parle",
@@ -580,6 +584,8 @@ export const chat: Translation["chat"] = {
     connectionEnded:
       "La connexion vocale a pris fin. Mettez fin à la conversation vocale, puis reconnectez-vous.",
     notConfirmedSent: "Envoi non confirmé. Vérifiez le chat avant de renvoyer.",
+    reconnectingHint: "L’appel reprend tout seul dès que vous êtes connecté",
+    disconnectedHint: "Touchez Réessayer ou terminez l’appel",
     endAndRetry: "Terminez la session et réessayez",
     subtitleMuted: "{{model}} · Microphone coupé",
     subtitleActive: "{{model}} · Voix en temps réel",
@@ -903,11 +909,15 @@ export const chat: Translation["chat"] = {
       endBeforePlayback:
         "Mettez fin à la conversation vocale en direct avant de lire un message.",
       keepOpen: "Gardez OvertChat ouvert pour utiliser la voix en direct.",
+      callNotification: "Session vocale en cours",
+      callNotificationEnd: "Terminer",
       allowMicrophone:
         "Autorisez l’accès au microphone dans les paramètres pour démarrer la voix en direct.",
       audioInterrupted:
         "La voix a pris fin car l’audio a été interrompu. Redémarrez la voix lorsque vous êtes prêt.",
       initAudioFailed: "Impossible d’initialiser l’audio de la voix.",
+      microphonePaused:
+        "Une autre application utilise le son ou le microphone. La conversation vocale reprendra quand elle aura terminé.",
       microphoneInUse:
         "Le microphone est utilisé. Réessayez lorsque les autres sons ont terminé.",
       ending: "Fin en cours",

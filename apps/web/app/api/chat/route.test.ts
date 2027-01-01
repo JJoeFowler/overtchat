@@ -1370,6 +1370,29 @@ describe("chat route setup boundary", () => {
     expect(mocks.cancelUnregister).toHaveBeenCalledWith(claim.streamId);
   });
 
+  it.each([
+    { isAborted: true, saved: { type: "text", text: "Partial", providerMetadata: { openai: {} } } },
+    { isAborted: false, saved: { type: "text", text: "Partial", providerMetadata: { openai: { itemId: "msg_1" } } } },
+  ])("saves a provider's ID only for a reply it finished (aborted: $isAborted)", async ({ isAborted, saved }) => {
+    await POST(request());
+    const onEnd = mocks.uiStreamOptions?.onEnd as (
+      event: unknown,
+    ) => Promise<void>;
+
+    await onEnd({
+      isAborted,
+      responseMessage: {
+        id: "assistant-message",
+        role: "assistant",
+        parts: [{ type: "text", text: "Partial", providerMetadata: { openai: { itemId: "msg_1" } } }],
+      },
+    });
+
+    expect(mocks.completeChatStream).toHaveBeenCalledWith(expect.objectContaining({
+      assistantMessage: { id: "assistant-message", parts: [saved] },
+    }));
+  });
+
   it("does not persist a partial assistant when the provider stream errors", async () => {
     const providerError = new Error("provider failed");
     let observedRead: Promise<ReadableStreamReadResult<unknown>> | undefined;

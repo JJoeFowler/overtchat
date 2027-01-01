@@ -230,6 +230,7 @@ function voiceFixture(
     busy: true,
     start: vi.fn(async () => {}),
     end: vi.fn(async () => true),
+    retry: vi.fn(),
     toggleMute: vi.fn(),
     interrupt: vi.fn(),
     sendMessage: vi.fn(async () => true),
@@ -370,4 +371,21 @@ it("bounds pending text and disables End only while cleanup is actually pending"
   expect(end.disabled).toBe(false);
   await act(async () => end.click());
   expect(props.onEndVoice).toHaveBeenCalledOnce();
+});
+
+it("says that it is reconnecting, and offers Retry only once it has stopped trying", async () => {
+  const retry = vi.fn();
+  await act(async () =>
+    root.render(<VoiceControls voice={voiceFixture({ status: "reconnecting", retry })} modelLabel="Terra" />),
+  );
+  expect(container.textContent).toContain("Reconnecting…");
+  expect(container.textContent).not.toContain("Retry");
+
+  await act(async () =>
+    root.render(<VoiceControls voice={voiceFixture({ status: "disconnected", retry })} modelLabel="Terra" />),
+  );
+  expect(container.textContent).toContain("No connection");
+  const button = [...container.querySelectorAll("button")].find((item) => item.textContent === "Retry");
+  await act(async () => button!.click());
+  expect(retry).toHaveBeenCalledOnce();
 });

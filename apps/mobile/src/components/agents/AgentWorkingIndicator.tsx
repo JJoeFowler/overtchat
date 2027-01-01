@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import Animated, {
   ReduceMotion,
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -10,7 +11,9 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { formatAgentElapsed } from "@/lib/agents/transcript";
+import { everyOnScreen } from "@/lib/onScreen";
 import { useTheme } from "@/lib/theme";
+import { useAppActive } from "@/lib/useAppActive";
 
 export function AgentWorkingIndicator({
   label,
@@ -46,8 +49,7 @@ function useElapsed(startedAt: number | null | undefined) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (startedAt == null) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
+    return everyOnScreen(() => setNow(Date.now()), 1000);
   }, [startedAt]);
   return startedAt == null ? null : formatAgentElapsed(now - startedAt, t);
 }
@@ -99,7 +101,10 @@ export function AgentRunStatus({
   const { colors, fonts } = useTheme();
   const elapsed = useElapsed(startedAt);
   const opacity = useSharedValue(1);
+  const inFront = useAppActive();
   useEffect(() => {
+    // During a call the library may keep its loops running out of sight.
+    if (!inFront) return;
     opacity.value = withRepeat(
       withSequence(
         withTiming(0.45, { duration: 900, reduceMotion: ReduceMotion.System }),
@@ -107,7 +112,8 @@ export function AgentRunStatus({
       ),
       -1,
     );
-  }, [opacity]);
+    return () => cancelAnimation(opacity);
+  }, [opacity, inFront]);
   const pulse = useAnimatedStyle(() => ({ opacity: opacity.value }));
   return (
     <View

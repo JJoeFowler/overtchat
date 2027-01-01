@@ -520,8 +520,12 @@ export const chat = {
     tpsValue: "{{value}} tok/s",
   },
   voice: {
+    silentMicrophone:
+      "Nothing has been heard from your microphone yet. If you have spoken, check that it is switched on and allowed, and that the right one is selected.",
     status: {
       connecting: "Connecting",
+      reconnecting: "Reconnecting…",
+      disconnected: "No connection",
       userSpeaking: "Listening to you",
       thinking: "Thinking",
       assistantSpeaking: "Speaking",
@@ -538,6 +542,8 @@ export const chat = {
     historyConnectFailed: "Could not connect voice history.",
     connectionEnded: "The voice connection ended. End voice and reconnect.",
     notConfirmedSent: "Not confirmed sent. Check the conversation before sending again.",
+    reconnectingHint: "The call goes on by itself once you're connected",
+    disconnectedHint: "Tap Retry, or end the call",
     endAndRetry: "End the session and try again",
     subtitleMuted: "{{model}} · Microphone muted",
     subtitleActive: "{{model}} · Realtime voice",
@@ -832,9 +838,13 @@ export const chat = {
       requiresUpdateSentence: "Live voice requires an updated mobile app.",
       endBeforePlayback: "End live voice before playing a message.",
       keepOpen: "Keep OvertChat open to use live voice.",
+      callNotification: "Voice call in progress",
+      callNotificationEnd: "End",
       allowMicrophone: "Allow microphone access in Settings to start live voice.",
       audioInterrupted: "Voice ended because audio was interrupted. Start voice again when ready.",
       initAudioFailed: "Could not initialize voice audio.",
+      microphonePaused:
+        "Another app is using the sound or the microphone. Voice goes on when it has finished.",
       microphoneInUse: "The microphone is in use. Try again when other audio has finished.",
       ending: "Ending",
       endingError: "Could not finish ending voice. Check your connection and tap End again.",

@@ -11,13 +11,16 @@ AudioTrack with platform acoustic echo cancellation on Android.
 
 OvertChat adaptations:
 - Mono PCM16 at 24 kHz matches the existing voice sidecar, without JS resampling.
-- Backgrounding and audio interruptions stop capture and playback. No automatic
-  recording resume; another call requires an explicit user action.
+- Audio interruptions stop capture and playback, and so does backgrounding,
+  except during an Android call that `VoiceCallService` keeps running. Such a
+  call only pauses while another Android app has the sound or the microphone.
+  Once stopped, recording never resumes by itself; another call requires an
+  explicit user action.
 - `NativeNotes` keeps Java and Kotlin crashes, and what Android does with the
   app's window, in a small file that the app's diagnostics read later.
 - Expo 56 module build configuration and permission bridge compatibility.
 - Android playback writes are fenced across interruption and teardown; old
   queued speech cannot write into a new response after playback is flushed.
 
-Device validation and the foreground-only contract are documented in
+Device validation and the background contract are documented in
 [development.md](../../../../docs/development.md#mobile-realtime-voice).

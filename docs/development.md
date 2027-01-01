@@ -1069,9 +1069,26 @@ audio and transport adapters. The local Expo module in
 native voice processing. Rebuild the native app after changing it; Expo Go and
 older native binaries cannot start live voice.
 
-Calls are foreground-only. Leaving the chat, locking the phone, switching apps,
-or losing audio focus ends the call and releases the microphone and playback,
-and returning never opens the microphone by itself.
+Leaving the chat or losing audio focus for good ends the call and releases the
+microphone and playback, and returning never opens the microphone by itself. On
+Android, another app may take the sound or the microphone for a moment, as a
+phone call does. The call then waits, and goes on when Android gives them back.
+
+On iOS, locking the phone or switching apps also ends the call. On Android the
+call goes on: `VoiceCallService` is a foreground service of the microphone type,
+started once the microphone opens and stopped with the call. Its notification
+has an End button, and swiping the app away ends the call too. Android only lets
+the service start while the app is visible, so a call must start in the app. If
+Android refuses the service, the call ends when the app leaves the screen.
+A headless JavaScript task runs with the service, because React Native otherwise
+stops JavaScript timers when the screen goes off.
+
+Such a call does not depend on its screen. If the chat goes away while the app
+is out of sight, for example because Android destroyed the window,
+`src/lib/voice/heldCall.ts` holds the call. The app opens with that chat again,
+and its screen takes the call over. With the app in front, a call that no chat
+shows ends after 30 seconds. Every "call ends" note in the diagnostics has a
+`reason`, and `NativeNotes.kt` notes destroyed windows and Java crashes.
 
 Check microphone permission before requesting it: Android can launch its
 permission activity even when access is already granted, and that temporary
@@ -1090,7 +1107,9 @@ On a physical device with configured voice, STT, TTS and a reachable chat
 model, check a spoken turn and audible reply, barge-in, mute, typed
 interruption, End followed by normal text, repeated start/end, permission
 denial, network loss, navigation away, and background or lock followed by
-return. Check the saved conversation for duplicate turns and the microphone
+return. On Android, also hold a conversation of several minutes with the screen
+off, muted and unmuted, then end it from the notification and by swiping the app
+away, and take a phone call during it. Check the saved conversation for duplicate turns and the microphone
 indicator for cleanup. Test speaker and headset routes on both iOS and
 Android, and first-reply echo on any new device or audio route; JavaScript
 fixtures and bundle exports do not validate echo cancellation, Bluetooth

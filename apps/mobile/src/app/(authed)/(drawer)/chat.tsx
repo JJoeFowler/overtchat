@@ -59,6 +59,7 @@ import {
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { VoiceControls } from "@/components/chat/VoiceControls";
 import { ProjectIcon } from "@/components/projects/ProjectIcon";
+import { heldVoiceState } from "@/lib/voice/heldCall";
 import { useMobileVoice } from "@/lib/voice/useMobileVoice";
 import { Composer } from "@/components/chat/Composer";
 import { ChatHeaderMenu } from "@/components/chat/ChatHeaderMenu";
@@ -183,6 +184,11 @@ function ChatGate({
   useEffect(() => {
     if (gone) void deviceCacheOf(qc)?.remove(queryKeys.chatMessages(chatId));
   }, [gone, qc, chatId]);
+  // A voice call that goes on without a screen needs its End button at once,
+  // so its chat does not wait for the messages. They come as a later round.
+  const [hasCall] = useState(() => heldVoiceState(chatId) !== null);
+  const [startedEmpty] = useState(!hydration);
+  const waiting = !isNew && (awaitingServer || !hydration);
   // The device's copy of a chat arrives within a few frames. A spinner shown
   // for that long is only a flicker, so it waits for a load that is slow.
   const [slow, setSlow] = useState(false);
@@ -191,7 +197,7 @@ function ChatGate({
     return () => clearTimeout(timer);
   }, []);
 
-  if (!isNew && isPending) {
+  if (!isNew && isPending && !hasCall) {
     return (
       <View style={[styles.gate, { backgroundColor: colors.background }]}>
         {slow && <ActivityIndicator color={colors.mutedForeground} />}
@@ -201,7 +207,7 @@ function ChatGate({
 
   // A copy that could not be refreshed is still shown, to read: only a chat
   // with nothing to show, or one that is gone, is an error.
-  if (!isNew && error && (!hydration || gone)) {
+  if (!isNew && error && (gone || (!hydration && !hasCall))) {
     return (
       <View style={[styles.gate, { backgroundColor: colors.background }]}>
         <Text
@@ -247,9 +253,9 @@ function ChatGate({
       initialModelId={hydration?.modelConfigId}
       initialMcpServerIds={hydration?.mcpServerIds}
       projectId={isNew ? newChatProjectId : (hydration?.projectId ?? null)}
-      seedRound={seed?.round ?? 0}
-      awaitingServer={!isNew && awaitingServer}
-      refreshError={!isNew && awaitingServer ? error : null}
+      seedRound={seed ? seed.round + (hasCall && startedEmpty ? 1 : 0) : 0}
+      awaitingServer={waiting}
+      refreshError={waiting ? error : null}
       onRetryRefresh={refetch}
     />
   );
@@ -479,6 +485,8 @@ function ChatSurface({
   }, [chatId, qc]);
   const voice = useMobileVoice({
     chatId,
+    projectId,
+    isNew: !chatPersisted,
     onMessage: message => setMessages(current => current.some(item => item.id === message.id)
       ? current.map(item => item.id === message.id ? message : item)
       : [...current, message]),
@@ -499,7 +507,11 @@ function ChatSurface({
   const held = awaitingServer || taken !== seedRound;
   useEffect(() => {
     if (taken === seedRound) return;
-    setMessages(initialMessages ?? []);
+    const answer = initialMessages ?? [];
+    // What was said in a call since the server was asked is not in its answer.
+    setMessages((current) => voice.busy
+      ? [...answer, ...current.filter((item) => !answer.some(({ id }) => id === item.id))]
+      : answer);
     if (!picked.model) setSelectedId(initialModelId ?? "");
     if (!picked.mcp) setMcpChoice(initialMcpServerIds ?? null);
     setTaken(seedRound);
@@ -508,6 +520,7 @@ function ChatSurface({
     seedRound,
     setMessages,
     initialMessages,
+    voice.busy,
     picked,
     setSelectedId,
     initialModelId,
@@ -1155,7 +1168,7 @@ function ChatSurface({
   });
   const selectModel = useStableEvent((modelId: string) => {
     if (voice.busy) {
-      void voice.end().then((ended) => {
+      void voice.end("changed the model").then((ended) => {
         if (!ended) return;
         setSearchRequested(false);
         setImageOptions(undefined);
@@ -1173,7 +1186,7 @@ function ChatSurface({
   const selectReasoningLevel = useStableEvent((level: Parameters<typeof setReasoningLevel>[1]) => {
     if (!selectedId) return;
     if (voice.busy) {
-      void voice.end().then((ended) => {
+      void voice.end("changed the thinking level").then((ended) => {
         if (ended) setReasoningLevel(selectedId, level);
       });
       return;
@@ -1183,7 +1196,7 @@ function ChatSurface({
   const submit = useStableEvent(handleSubmit);
   const stopSpeech = useStableEvent(() => speech.stop());
   const endVoice = useStableEvent(() => {
-    void voice.end();
+    void voice.end("pressed End in the chat");
   });
   const startVoice = useStableEvent(() => {
     if (

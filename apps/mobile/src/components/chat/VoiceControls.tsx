@@ -16,9 +16,41 @@ import { useTheme } from "@/lib/theme";
 import type { VoiceState } from "@/lib/voice/session";
 import type { MobileVoiceController } from "@/lib/voice/useMobileVoice";
 
+/**
+ * How tall each of the seven bars in the orb becomes compared with the others,
+ * so that a single level looks like a voice.
+ */
 const SPECTRUM_WEIGHTS = [0.48, 0.76, 1, 0.82, 0.58, 0.88, 0.52] as const;
+/**
+ * The fixed heights of the bars, from 0 to 1, while the model thinks and while
+ * the call connects or reconnects, when there is no voice to show.
+ */
 const THINKING_HEIGHTS = [0.42, 0.78, 0.55, 0.92, 0.48, 0.84, 0.38] as const;
 
+/**
+ * The card of a running call: the orb, what the call is doing, and the buttons
+ * for muting, interrupting and trying again.
+ *
+ * It has no state of its own. Everything comes from `voice`, and every button
+ * hands its press back to it. The End button isn't here but in the message box.
+ *
+ * **What it says.** The first line is the error if there is one, otherwise the
+ * state in words. The second line says what to do: end and try again after an
+ * error, wait while the call reconnects, press Retry once it has given up, or
+ * simply speak. While the call has no connection, that text may take three
+ * lines, because it explains more. A text on its way to the server is shown
+ * above everything, and a warning below, which can be dismissed. Screen readers
+ * read out the state and the text on its way when they change.
+ *
+ * **What it offers.** Muting needs a working connection, so its button is
+ * dimmed without one. The button that stops the assistant is only there while
+ * the assistant thinks or speaks. Retry is only there once the call has stopped
+ * trying; before that, the app is doing it already.
+ *
+ * @param voice - the state and controls of the call.
+ * @param modelLabel - the name of the model, for the second line. Left out, the
+ *   text is written without it.
+ */
 export function VoiceControls({
   voice,
   modelLabel,
@@ -35,13 +67,19 @@ export function VoiceControls({
     | "toggleMute"
     | "interrupt"
     | "dismissWarning"
+    | "retry"
   >;
   modelLabel?: string;
 }) {
   const { colors, radii, fonts } = useTheme();
   const { t } = useTranslation();
+  const offline =
+    voice.status === "reconnecting" || voice.status === "disconnected";
+  // Whether speaking works now. "listening" and the three states of a
+  // conversation are what is left.
   const connected =
     voice.status !== "connecting" &&
+    !offline &&
     voice.status !== "ending" &&
     voice.status !== "idle" &&
     voice.status !== "closed" &&
@@ -52,6 +90,10 @@ export function VoiceControls({
   const statusLabel =
     voice.status === "connecting"
       ? t("chat.voice.status.connecting")
+      : voice.status === "reconnecting"
+        ? t("chat.voice.status.reconnecting")
+        : voice.status === "disconnected"
+          ? t("chat.voice.status.disconnected")
       : voice.status === "user-speaking"
         ? t("chat.voice.status.userSpeaking")
         : voice.status === "thinking"
@@ -65,6 +107,10 @@ export function VoiceControls({
                 : t("chat.voice.status.listening");
   const subtitle = voice.error
     ? t("chat.voice.endAndRetry")
+    : voice.status === "reconnecting"
+      ? t("chat.voice.reconnectingHint")
+      : voice.status === "disconnected"
+        ? t("chat.voice.disconnectedHint")
     : modelLabel
       ? voice.muted
         ? t("chat.voice.subtitleMuted", { model: modelLabel })
@@ -130,7 +176,7 @@ export function VoiceControls({
             {voice.error ?? statusLabel}
           </Text>
           <Text
-            numberOfLines={1}
+            numberOfLines={offline ? 3 : 1}
             ellipsizeMode="tail"
             style={[
               styles.subtitleText,
@@ -150,6 +196,30 @@ export function VoiceControls({
         </View>
 
         <View style={styles.actions}>
+          {voice.status === "disconnected" ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={voice.retry}
+              style={({ pressed }) => [
+                styles.retry,
+                {
+                  backgroundColor: colors.primary,
+                  borderRadius: radii.pill,
+                  opacity: pressed ? 0.75 : 1,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color: colors.primaryForeground,
+                  fontFamily: fonts.sansMedium,
+                  fontSize: 14,
+                }}
+              >
+                {t("common.actions.retry")}
+              </Text>
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={
@@ -215,6 +285,35 @@ export function VoiceControls({
   );
 }
 
+/**
+ * The moving sign of a call. It shows at a glance whether somebody is heard,
+ * the model thinks, or nothing is going on.
+ *
+ * It moves in three ways. The ring turns slowly, and faster while the call
+ * connects, reconnects or waits for the model. The inner ring breathes. Both
+ * stop when the call is ending or over, has failed or has given up, so that a
+ * still orb means that the call isn't running. They also stop when the phone is
+ * set to reduce motion, and then a still orb says nothing. The size, the
+ * brightness and the bars follow a level: the assistant's while it speaks,
+ * otherwise the person's. While muted, the person's own level counts as 0.
+ * While the call says that somebody speaks, the level is at least 0.08, so that
+ * a soft voice is seen too.
+ *
+ * The color is the theme's, red after an error, and amber while the model
+ * thinks.
+ *
+ * Only the setting for reduced motion is state here. The two animations are
+ * kept in refs, so that a new level, which comes many times a second, doesn't
+ * start them again. They begin anew only when they have to stop or change their
+ * speed. For screen readers the orb is hidden, since the text beside it says
+ * the same.
+ *
+ * @param status - the state of the call.
+ * @param inputLevel - how loud the person is, from 0 to 1.
+ * @param outputLevel - how loud the assistant is, from 0 to 1.
+ * @param muted - whether the microphone is off.
+ * @param error - whether the call has failed.
+ */
 function VoiceOrb({
   status,
   inputLevel,
@@ -251,14 +350,20 @@ function VoiceOrb({
     };
   }, []);
 
+  // Nothing goes on by itself in these states, so nothing moves.
   const halted =
     reduceMotion ||
     error ||
     status === "ending" ||
     status === "closed" ||
+    status === "disconnected" ||
     status === "idle";
+  // The app or the model is busy, and there is no voice to show.
   const pulseMode =
-    !error && (status === "thinking" || status === "connecting");
+    !error &&
+    (status === "thinking" ||
+      status === "connecting" ||
+      status === "reconnecting");
 
   useEffect(() => {
     spinAnim.stopAnimation();
@@ -307,6 +412,8 @@ function VoiceOrb({
         ? 0
         // Both native engines already normalize microphone levels to 0–1.
         : Math.min(1, Math.max(0, inputLevel));
+  // While the call says that somebody speaks, a soft voice must still be seen,
+  // so the level is at least 0.08 then.
   const level = Math.max(
     measuredLevel,
     status === "user-speaking" || status === "assistant-speaking" ? 0.08 : 0,
@@ -449,6 +556,11 @@ const styles = StyleSheet.create({
   submissionStatus: {
     fontSize: 12,
     lineHeight: 16,
+  },
+  retry: {
+    minHeight: 40,
+    justifyContent: "center",
+    paddingHorizontal: 16,
   },
   mainRow: {
     minHeight: 96,
