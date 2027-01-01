@@ -74,6 +74,9 @@ import { HOST_CONNECTOR_RELEASE_VERSION } from "@overtchat/agent-bridge";
 import { HostConnectorInstalls } from "@/lib/agents/connector/installs";
 import { HostConnectorUpdates } from "@/lib/agents/connector/updates";
 import { DELETE, GET, POST } from "./route";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 /** A connector that can do only what is listed. */
 function connectorSupports(...capabilities: string[]) {
@@ -1012,6 +1015,11 @@ describe("Host Connectors route", () => {
     expect(mocks.syncMachineLinks).toHaveBeenCalledWith("managed");
   });
 
+  /**
+   * A machine that is switched off must not keep a connector in the list
+   * forever. But its program may still be running there, so both steps that
+   * failed have to be noted.
+   */
   it("still removes a linked connector when the one that linked it is away", async () => {
     mocks.getOwnedConnector.mockReturnValue({
       id: "laptop",
@@ -1024,6 +1032,12 @@ describe("Host Connectors route", () => {
 
     expect(response.status).toBe(204);
     expect(mocks.deleteConnector).toHaveBeenCalledWith("laptop", "admin");
+    expectNote(notes, "agents", "removing a connector from its machine failed", {
+      connectorId: "laptop", error: "Error: offline",
+    });
+    expectNote(notes, "agents", "stopping a connector failed", {
+      connectorId: "laptop", error: "Error: offline",
+    });
   });
 
   it("does not interrupt runtimes for an unknown connector", async () => {

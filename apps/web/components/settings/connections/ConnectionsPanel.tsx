@@ -21,6 +21,7 @@ import {
   Trash2,
   Wifi,
 } from "lucide-react";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { BetaBadge } from "@/components/BetaBadge";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -132,6 +133,31 @@ function pairedConnector(
   );
 }
 
+/**
+ * The settings page for coding agents: the machines with their connectors, and
+ * the folders that agents may work in.
+ *
+ * @remarks **Machines** are of two kinds: those with a connector of their own,
+ *   and those that a connector reaches over SSH. The second kind is worked out
+ *   from the connections and their workspaces.
+ *
+ * **Adding a machine** shows a command to run there. The page then waits: once
+ * a connector that wasn't there before is online, the command disappears and a
+ * message says so. For repairing a connector, it waits for that one. The
+ * connections are fetched again after that, because a machine that got a
+ * connector of its own takes its folders with it.
+ *
+ * **The dialog for a folder** stays with the machine it was opened for, even if
+ * that one goes offline for a moment. The page can also open with this dialog,
+ * from a link; closing it then takes that out of the address, or a reload would
+ * open it again.
+ *
+ * The dialogs for removing and updating are held here, so that a refetch of the
+ * list can't take them away. Removing a worktree waits until the dialog can say
+ * what would be lost.
+ *
+ * @param props.initialAddOpen - Open the dialog for a folder right away.
+ */
 export function ConnectionsPanel({
   initialAddOpen = false,
 }: {
@@ -215,6 +241,10 @@ export function ConnectionsPanel({
     void queryClient.invalidateQueries({ queryKey: agentConnectionKeys.all() });
   }, [lastConnected, queryClient, t]);
 
+  /**
+   * Tests the agent on its machine and says which version and how many models
+   * it found. A failure is noted and shown.
+   */
   async function testConnection(connection: AgentConnectionListItem) {
     const provider = agentProviderMetadata(connection.provider);
     setActionId(connection.id);
@@ -229,6 +259,7 @@ export function ConnectionsPanel({
         }),
       });
     } catch (cause) {
+      noteErrorKind("agents", "testing a connection failed", cause);
       toast.error({
         title: t("connections.toast.testErrorTitle"),
         description:
@@ -241,6 +272,11 @@ export function ConnectionsPanel({
     }
   }
 
+  /**
+   * Removes the connector or the folder that the dialog asks about. A command
+   * on screen goes away with a connector, since it may belong to it. A failure
+   * is noted and shown in the dialog.
+   */
   async function confirmDetach() {
     if (!pendingDetach) return;
     setDetachError("");
@@ -260,6 +296,7 @@ export function ConnectionsPanel({
       }
       setPendingDetach(null);
     } catch (cause) {
+      noteErrorKind("agents", "removing a connection failed", cause);
       setDetachError(
         cause instanceof Error
           ? cause.message
@@ -268,6 +305,10 @@ export function ConnectionsPanel({
     }
   }
 
+  /**
+   * Starts the update of a connector. The dialog closes once it has started;
+   * the list shows how it goes on. A failure is noted and shown in the dialog.
+   */
   async function confirmUpdate() {
     if (!pendingUpdate) return;
     setUpdateError("");
@@ -275,6 +316,7 @@ export function ConnectionsPanel({
       await updateConnectorMutation.mutateAsync(pendingUpdate.id);
       setPendingUpdate(null);
     } catch (cause) {
+      noteErrorKind("agents", "updating a connector failed", cause, { connectorId: pendingUpdate.id });
       setUpdateError(
         cause instanceof Error
           ? cause.message
@@ -287,6 +329,24 @@ export function ConnectionsPanel({
     deleteWorkspaceGroupMutation.isPending ||
     deleteConnectorMutation.isPending;
 
+  /**
+   * Gets a command that connects a machine, and shows it.
+   *
+   * The connectors that exist now are remembered with it, because a new one is
+   * recognized by not being among them. A failure is noted, and shown on the
+   * page.
+   *
+   * For a machine over SSH the request also lets the server install the
+   * connector itself. The list then shows that this is running, and afterwards
+   * its error, if there is one, with the command as the other way. The command
+   * is empty, and nothing is shown for it, when no address of the server suits
+   * the machine. A Windows machine gets neither, only a note that it isn't
+   * supported.
+   *
+   * @param request - A new machine, a connector to repair, or a machine reached
+   *   over SSH.
+   * @param name - The machine's name for the text, or null for a new one.
+   */
   async function createPairing(
     request: HostConnectorPairingRequest,
     name: string | null,
@@ -302,6 +362,7 @@ export function ConnectionsPanel({
       });
       setCopied(null);
     } catch (cause) {
+      noteErrorKind("agents", "creating a pairing failed", cause);
       // The usual cause is a server-side address problem, which the operator
       // needs to read in full rather than catch in a toast.
       setPairingError(
@@ -312,8 +373,25 @@ export function ConnectionsPanel({
     }
   }
 
+  /**
+   * Copies a command for another computer, and marks the button it belongs to as
+   * copied only if that worked. A refusal by the browser is noted and shown.
+   *
+   * @param id - Which button was pressed.
+   * @param command - The text to copy.
+   */
   async function copyCommand(id: string, command: string) {
-    await navigator.clipboard.writeText(command);
+    try {
+      await navigator.clipboard.writeText(command);
+    } catch (error) {
+      // The command carries a pairing code, so only that it failed is noted.
+      noteErrorKind("agents", "copying a command failed", error);
+      toast.error({
+        title: t("agents.messages.copyFailedTitle"),
+        description: t("agents.messages.copyFailedDescription"),
+      });
+      return;
+    }
     setCopied(id);
   }
 

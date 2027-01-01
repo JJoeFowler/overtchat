@@ -15,6 +15,9 @@ import {
   it,
   vi,
 } from "vitest";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 vi.mock("server-only", () => ({}));
 
@@ -818,6 +821,11 @@ describe("transactional chat turns", () => {
       expect.any(Error),
     );
     consoleSpy.mockRestore();
+    // The reply is saved without its costs, which nobody would notice without
+    // the note.
+    expectNote(notes, "usage", "recording a reply's usage failed", {
+      error: "SqliteError: UNIQUE constraint failed: generation_usage.id", code: "SQLITE_CONSTRAINT_PRIMARYKEY",
+    });
   });
 
   it("keeps usage when its message branch and chat are deleted", async () => {

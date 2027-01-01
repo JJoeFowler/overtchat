@@ -60,6 +60,8 @@ export async function GET(request: Request) {
           try {
             controller.enqueue(encoder.encode("\n"));
           } catch {
+            // Not noted: this is how a connector that went away shows. It
+            // connects again by itself.
             finish();
           }
         }

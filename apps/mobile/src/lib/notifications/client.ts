@@ -1,4 +1,5 @@
 import { i18n } from "@overtchat/shared/i18n";
+import { note, noteError } from "@overtchat/shared/diagnostics";
 import * as Crypto from "expo-crypto";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
@@ -6,6 +7,7 @@ import * as SecureStore from "expo-secure-store";
 import { Alert, AppState, Platform } from "react-native";
 import { useSyncExternalStore } from "react";
 import { authFetch } from "@/lib/api";
+import { noteErrorKind } from "@/lib/noteFailures";
 import { parseNotificationTarget } from "./model";
 
 export type NotificationPreferences = {
@@ -49,6 +51,24 @@ function subscribe(listener: () => void) {
     listeners.delete(listener);
   };
 }
+
+/**
+ * Gives this phone's notification settings for one account on one server, from
+ * memory or, the first time, from secure storage.
+ *
+ * Saved settings count only if every part has the right type. Settings from
+ * before sign-in approval lack that part, and get it if the phone already
+ * notifies of something. Everything else, including storage that can't be read
+ * or a damaged text, starts opted out under a new id, since a phone must never
+ * notify because of an error. A failed reading is noted without its message.
+ *
+ * The new settings aren't saved here, only kept in memory; that happens when
+ * notifications are turned on.
+ *
+ * @param scope - The server and the account.
+ * @returns The settings. The same object until they are saved, so that
+ *   `useSyncExternalStore` sees no change where there is none.
+ */
 export function notificationSettings(scope: NotificationScope): Settings {
   const id = key(scope);
   let settings = cache.get(id);
@@ -73,7 +93,8 @@ export function notificationSettings(scope: NotificationScope): Settings {
               ? saved.signIns
               : saved.chats || saved.agents,
         };
-    } catch {
+    } catch (error) {
+      noteErrorKind("notifications", "could not read the saved settings", error);
       /* A missing/corrupt preference starts opted out. */
     }
     // Settings are saved once notifications are turned on. A phone that saved
@@ -113,13 +134,33 @@ function serialized(task: () => Promise<void>): Promise<void> {
   return operation;
 }
 
+/**
+ * Tells the server about this phone: to notify it, or to stop. It uses the
+ * cookie in `scope` and not the current session, because turning off also
+ * happens while signing out.
+ *
+ * After ten seconds without an answer, that is noted and the request is
+ * stopped, so that this request can't hold up signing out for long when the
+ * server is gone. A 401 while turning off counts as done, because the session
+ * is already over.
+ *
+ * @param scope - The server, the account and its cookie.
+ * @param settings - What to notify about, with the phone's id and token.
+ * @param enabled - Whether to register the phone or remove it.
+ * @throws An error with a translated message when the server refuses, a special
+ *   one for a server without notifications, or whatever `fetch` throws without
+ *   an answer.
+ */
 async function updateServer(
   scope: NotificationScope,
   settings: Settings,
   enabled: boolean,
 ) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10_000);
+  const timeout = setTimeout(() => {
+    note("notifications", "the server did not answer in time", { enabled });
+    controller.abort();
+  }, 10_000);
   try {
     const response = await authFetch(`${scope.server}/api/push-devices`, {
       method: enabled ? "POST" : "DELETE",
@@ -163,6 +204,31 @@ async function permitted(request: boolean) {
     permission.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL
   );
 }
+
+/**
+ * Brings the server and the phone to the same settings.
+ *
+ * 1. If anything is to be notified, the phone's permission is checked. Without
+ *    it, the server is told to stop, and an error says that notifications are
+ *    switched off on the phone.
+ * 2. A push token is fetched, the address under which the push service finds
+ *    this phone. A failure is noted with its message, which names the service's
+ *    reason and nothing private, and becomes a sentence for the person.
+ * 3. The server is told, and only after that are the settings saved, so that a
+ *    new choice doesn't show as made before the server knows it.
+ *
+ * An account that is signing out (`paused`) is left alone, checked again after
+ * the waiting for the token.
+ *
+ * @param scope - The server and the account.
+ * @param preferences - What to notify about.
+ * @param requestPermission - Whether Android or iOS may ask the person now.
+ * @param devicePushToken - The token the push service just reported, so it is
+ *   not fetched again.
+ * @throws An error with a translated message if the phone's permission, the
+ *   app's project id or the token is missing, and whatever `updateServer`
+ *   throws.
+ */
 async function register(
   scope: NotificationScope,
   preferences: NotificationPreferences,
@@ -193,7 +259,8 @@ async function register(
           })
         ).data,
       };
-    } catch {
+    } catch (error) {
+      noteError("notifications", "could not get a push token", error);
       throw new Error(i18n.t("app.mobile.notifications.registerFailed"));
     }
   }
@@ -202,7 +269,21 @@ async function register(
   save(scope, next);
 }
 
-/** Called only from authenticated, foreground routes. One introduction per device. */
+/**
+ * Offers to turn on notifications, once per phone. Called only from
+ * authenticated, foreground routes.
+ *
+ * It does nothing while the app isn't in front, for an account that isn't the
+ * active one or is signing out, or if notifications are on already. That the
+ * offer was made is saved before it is shown, and also when nothing is shown
+ * because notifications are on. If that can't be read or saved, it is noted and
+ * nothing is shown, because the offer would come back at every start.
+ *
+ * The dialog can outlive the sign-in, so its button checks the account again
+ * before it registers anything.
+ *
+ * @param scope - The account the offer is for.
+ */
 export function showNotificationIntro(scope: NotificationScope) {
   if (
     AppState.currentState !== "active" ||
@@ -216,7 +297,8 @@ export function showNotificationIntro(scope: NotificationScope) {
     // Persist before showing: rerenders, relaunches, or switching accounts must
     // not repeatedly ask. An interrupted prompt can still be enabled in Settings.
     SecureStore.setItem(INTRO_KEY, "true");
-  } catch {
+  } catch (error) {
+    noteError("notifications", "could not save that the introduction was shown", error);
     return;
   }
   const settings = notificationSettings(scope);
@@ -257,6 +339,21 @@ export function showNotificationIntro(scope: NotificationScope) {
   );
 }
 
+/**
+ * Changes what this phone notifies about, from the settings or the
+ * introduction. The phone may ask for permission. Changes run one after the
+ * other, so two quick taps can't arrive in the wrong order.
+ *
+ * A failure is noted without its message, kept as text for the settings page,
+ * and passed on. The phone then keeps the old settings. The server may know
+ * better: without the phone's permission it was told to stop, and an answer
+ * that got lost may have followed a change it made.
+ *
+ * @param scope - The server and the account.
+ * @param patch - Only what changes.
+ * @returns A promise that ends when the server knows.
+ * @throws What `register` throws, so that the caller can show it.
+ */
 export function changeNotificationPreferences(
   scope: NotificationScope,
   patch: Partial<NotificationPreferences>,
@@ -266,6 +363,7 @@ export function changeNotificationPreferences(
       await register(scope, { ...notificationSettings(scope), ...patch }, true);
       errors.delete(key(scope));
     } catch (error) {
+      noteErrorKind("notifications", "could not save the settings", error);
       errors.set(
         key(scope),
         error instanceof Error
@@ -278,6 +376,21 @@ export function changeNotificationPreferences(
     }
   });
 }
+
+/**
+ * Renews this phone's registration: when the app starts or comes to the front,
+ * when the network returns, and when the push service reports a new token. It
+ * never asks for permission, and does nothing if notifications are off or the
+ * account is signing out.
+ *
+ * A failure is noted without its message and shown on the settings page, but
+ * not passed on, because nobody asked for this. The next of those moments tries
+ * again.
+ *
+ * @param scope - The server and the account.
+ * @param devicePushToken - A new token, if that is the reason for the call.
+ * @returns A promise that always ends well.
+ */
 export function syncNotifications(
   scope: NotificationScope,
   devicePushToken?: Notifications.DevicePushToken,
@@ -291,6 +404,7 @@ export function syncNotifications(
       await register(scope, notificationSettings(scope), false, devicePushToken);
       errors.delete(key(scope));
     } catch (error) {
+      noteErrorKind("notifications", "could not renew the registration", error);
       errors.set(
         key(scope),
         error instanceof Error
@@ -312,6 +426,20 @@ export function setActiveNotificationScope(
 export function clearActiveNotificationScope(scope: NotificationScope) {
   if (active && key(active.scope) === key(scope)) active = undefined;
 }
+
+/**
+ * Turns notifications off for an account that is signing out. The account is
+ * marked first, so that nothing registers it again meanwhile. Then the server
+ * is told, behind any change still under way.
+ *
+ * Whatever the server says, the notifications that are still shown are cleared,
+ * because they can hold words from the account's chats. If that fails, it is
+ * noted and signing out goes on.
+ *
+ * @param scope - The account that is leaving, with a cookie that is still good.
+ * @throws What `updateServer` throws, after the clearing. The phone could then
+ *   still be notified, which the caller notes.
+ */
 export async function revokeNotifications(scope: NotificationScope) {
   paused.add(key(scope));
   clearActiveNotificationScope(scope);
@@ -320,7 +448,9 @@ export async function revokeNotifications(scope: NotificationScope) {
       updateServer(scope, notificationSettings(scope), false),
     );
   } finally {
-    await Notifications.dismissAllNotificationsAsync().catch(() => {});
+    await Notifications.dismissAllNotificationsAsync().catch((error) =>
+      noteError("notifications", "could not clear the shown notifications", error),
+    );
     Notifications.clearLastNotificationResponse();
   }
 }

@@ -17,7 +17,19 @@ import {
   type WebSearchResult,
 } from "@overtchat/shared";
 import { useTheme } from "@/lib/theme";
+import { noteLinkFailed } from "@/lib/noteFailures";
 
+/**
+ * The web pages a reply is based on: a line with their number and the first
+ * five icons, which opens to the full list. A reply without any shows nothing.
+ *
+ * The numbers are the ones that the reply's citations use, since both come from
+ * the same index. A tap opens the page in the browser. If the phone can't, that
+ * is noted without the address.
+ *
+ * @param message - The model's message, in whose tool results the pages are
+ *   found.
+ */
 export function Sources({ message }: { message: UIMessage }) {
   const { colors, fonts } = useTheme();
   const { t } = useTranslation();
@@ -76,7 +88,7 @@ export function Sources({ message }: { message: UIMessage }) {
             return (
               <Pressable
                 key={r.link}
-                onPress={() => Linking.openURL(r.link).catch(() => {})}
+                onPress={() => Linking.openURL(r.link).catch(noteLinkFailed("sources"))}
                 style={({ pressed }) => [
                   styles.row,
                   { opacity: pressed ? 0.7 : 1 },

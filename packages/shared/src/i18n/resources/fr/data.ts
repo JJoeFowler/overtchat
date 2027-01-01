@@ -45,6 +45,15 @@ export const data: Translation["data"] = {
     unshare: "Arrêter le partage",
     empty: "Aucun chat partagé.",
   },
+  errorLog: {
+    title: "Journal des erreurs",
+    description:
+      "Quand un problème survient, OvertChat le note sur votre serveur. Cela s’applique à toutes les personnes qui utilisent le serveur.",
+    fullErrors: "Conserver les messages d’erreur complets",
+    fullErrorsDescription:
+      "En dit plus sur la cause, mais peut contenir du texte des chats et des noms de fichiers. Les mots de passe et les clés sont retirés dans la mesure où ils sont reconnus.",
+    failed: "Impossible de charger ou d’enregistrer ce réglage.",
+  },
   mobile: {
     export: {
       description:

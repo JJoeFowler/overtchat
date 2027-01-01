@@ -13,6 +13,8 @@ OvertChat adaptations:
 - Mono PCM16 at 24 kHz matches the existing voice sidecar, without JS resampling.
 - Backgrounding and audio interruptions stop capture and playback. No automatic
   recording resume; another call requires an explicit user action.
+- `NativeNotes` keeps Java and Kotlin crashes, and what Android does with the
+  app's window, in a small file that the app's diagnostics read later.
 - Expo 56 module build configuration and permission bridge compatibility.
 - Android playback writes are fenced across interruption and teardown; old
   queued speech cannot write into a new response after playback is flushed.

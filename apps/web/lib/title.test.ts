@@ -35,6 +35,9 @@ import {
   ensureChatTitle,
   extractTextForTitle,
 } from "./title";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 type Part = UIMessage["parts"][number];
 
@@ -427,6 +430,9 @@ describe("title helpers", () => {
     expect(mocks.tryRecordGenerationUsage).not.toHaveBeenCalled();
     expect(consoleSpy).toHaveBeenCalledWith("[title-generation]", err);
     consoleSpy.mockRestore();
+    // The chat just stays without a title, so the note is what tells which chat
+    // it was and why.
+    expectNote(notes, "chat", "making a title failed", { chatId: "chat", error: "Error" });
   });
 
   it("does not persist anything when model construction fails", async () => {

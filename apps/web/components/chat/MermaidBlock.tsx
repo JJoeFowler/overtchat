@@ -7,6 +7,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Code, Copy, Download, Expand, Loader2, X } from "lucide-react";
 import { writeText } from "clipboard-polyfill";
 import type { CustomRendererProps } from "streamdown";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { renderDiagram, type RenderedDiagram } from "@/lib/chat/render-diagram";
@@ -14,6 +15,25 @@ import { DiagramViewport } from "./DiagramViewport";
 
 type Preview = RenderedDiagram & { url: string; source: string; dark: boolean };
 
+/**
+ * Shows a reply's Mermaid code as a diagram, with buttons for the source,
+ * copying, saving and full screen.
+ *
+ * @remarks
+ * It draws only complete code, since half a diagram is almost always an error.
+ * It draws again when the page changes between light and dark. The old diagram
+ * stays on screen until the new one is ready.
+ *
+ * Image and error are stored with the code and the colors they belong to, so an
+ * error disappears when either changes. The image's address in the browser's
+ * memory is in a ref: it's released only when the next image takes its place,
+ * or when the block goes away.
+ *
+ * A diagram that fails is noted and shown, unless the attempt was abandoned.
+ *
+ * @param props.code - The diagram's text so far.
+ * @param props.isIncomplete - Whether the reply is still being written.
+ */
 export function MermaidBlock({ code, isIncomplete }: CustomRendererProps) {
   const { t } = useTranslation();
   const { resolvedTheme } = useTheme();
@@ -49,6 +69,7 @@ export function MermaidBlock({ code, isIncomplete }: CustomRendererProps) {
         setFailure(null);
       })
       .catch((reason: unknown) => {
+        if (!cancelled) noteErrorKind("chat", "showing a diagram failed", reason);
         if (!cancelled)
           setFailure({
             source: code,
@@ -109,7 +130,10 @@ export function MermaidBlock({ code, isIncomplete }: CustomRendererProps) {
               onClick={() => {
                 void writeText(code)
                   .then(() => toast.success(t("chat.diagram.sourceCopied")))
-                  .catch(() => toast.error(t("chat.diagram.copySourceFailed")));
+                  .catch((error) => {
+                    noteErrorKind("clipboard", "copying failed", error);
+                    toast.error(t("chat.diagram.copySourceFailed"));
+                  });
               }}
             >
               <Copy />

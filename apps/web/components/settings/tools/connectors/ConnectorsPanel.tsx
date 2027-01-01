@@ -3,6 +3,7 @@
 import { Settings2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { useFormatLocale } from "@/components/I18nProvider";
 import { GoogleLogo } from "@/components/GoogleLogo";
 import { Button } from "@/components/ui/button";
@@ -76,7 +77,22 @@ function StatusPill({ needsReconnect }: { needsReconnect: boolean }) {
   );
 }
 
-/** One Google sign-in, and the connectors it does and does not cover. */
+/**
+ * One Google sign-in, and the connectors it does and does not cover.
+ *
+ * @remarks
+ * The connectors share one account, so its state is read from the first one
+ * that is connected. There are three cases: the server isn't set up for Google,
+ * nobody is signed in, or somebody is, and then the sign-in may have ended and
+ * must be repeated.
+ *
+ * `connecting` holds what the sign-in dialog starts with, and null keeps it
+ * closed. It starts with everything for a new sign-in, with what was covered
+ * for repeating or changing one, and with one more when a connector is added.
+ *
+ * @param props.integrations - Google's connectors, at least one.
+ * @param props.isAdmin - Whether to offer the setup for the whole server.
+ */
 function GoogleAccount({
   integrations,
   isAdmin,
@@ -98,11 +114,16 @@ function GoogleAccount({
   const configured = integrations[0].configured;
   const needsReconnect = account?.status === "needs_reconnect";
 
+  /**
+   * Ends the connection for all of Google's connectors. A failure is noted
+   * without the account's address, and shown.
+   */
   async function onDisconnect() {
     try {
       await disconnect.mutateAsync();
       toast.success({ title: t("tools.connectors.google.disconnectedTitle") });
     } catch (error) {
+      noteErrorKind("integrations", "disconnecting from Google failed", error);
       toast.error({
         title: t("tools.connectors.google.disconnectErrorTitle"),
         description: getErrorMessage(
@@ -230,6 +251,19 @@ function GoogleAccount({
   );
 }
 
+/**
+ * One connector of the Google account, such as the mail: what it can do, when
+ * models get its tools, and for mail whether they may send without asking.
+ *
+ * @remarks
+ * The settings are only there while the connector works. One that the sign-in
+ * left out gets a button to add it. The choices show what the server says, so
+ * they don't move when saving fails.
+ *
+ * @param props.integration - The connector and its connection, if it has one.
+ * @param props.onAdd - Signs in again with this one included. Left out while
+ *   there is no working sign-in to add it to.
+ */
 function IntegrationRow({
   integration,
   onAdd,
@@ -259,6 +293,7 @@ function IntegrationRow({
       </span>
     ),
   }));
+  /** Saves the one setting that changed. A failure is noted and shown. */
   async function onSettings(settings: {
     alwaysOn?: boolean;
     sendWithoutAsking?: boolean;
@@ -266,6 +301,7 @@ function IntegrationRow({
     try {
       await setSettings.mutateAsync(settings);
     } catch (error) {
+      noteErrorKind("integrations", "saving an integration's settings failed", error);
       toast.error({
         title: t("tools.connectors.row.updateErrorTitle", { name }),
         description: getErrorMessage(

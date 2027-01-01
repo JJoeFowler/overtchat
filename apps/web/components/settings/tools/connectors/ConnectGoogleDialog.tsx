@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { useFormatLocale } from "@/components/I18nProvider";
 import { GoogleLogo } from "@/components/GoogleLogo";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -43,6 +44,18 @@ function isRedirectAddress(text: string): boolean {
  * One Google sign-in covers whichever of Google's connectors the user picks
  * here. Google sends the browser to an address on the user's own computer,
  * where nothing answers. The user brings that address back here to finish.
+ *
+ * @remarks
+ * The server prepares a sign-in for each choice of connectors and keeps only
+ * the latest one. So this is fetched once for each choice and attempt, and
+ * never again by itself: a refetch, for example when the person comes back from
+ * Google's page, would make the address that they are about to paste useless.
+ * Another choice and "start again" empty the field for the same reason.
+ *
+ * A pasted address that has everything in it is sent without a click. The
+ * dialog can't be closed while the connection is made.
+ *
+ * @param props.onClose - Called after connecting and when the person cancels.
  */
 export function ConnectGoogleDialog({
   initial,
@@ -83,6 +96,15 @@ export function ConnectGoogleDialog({
     refetchOnReconnect: false,
   });
 
+  /**
+   * Finishes the sign-in with the address that Google sent the browser to.
+   *
+   * The person can leave out some of the access on Google's page. The rest is
+   * connected then, and a warning names what is missing. A failure is noted
+   * without the address, which contains the code for the sign-in, and shown.
+   *
+   * @param address - The complete address from the browser.
+   */
   async function submit(address: string) {
     if (connect.isPending) return;
     setError("");
@@ -111,6 +133,7 @@ export function ConnectGoogleDialog({
       }
       onClose();
     } catch (error) {
+      noteErrorKind("integrations", "connecting to Google failed", error);
       setError(
         getErrorMessage(
           error,

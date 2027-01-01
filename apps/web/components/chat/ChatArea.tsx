@@ -33,6 +33,7 @@ import {
   type ChatReasoningLevel,
   type ChatRequestAction,
 } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { useSelectedModel } from "@/lib/model-config/client";
 import { useModelConfigs } from "@/lib/queries/modelConfigs";
 import { useOptionalProject } from "@/lib/queries/projects";
@@ -496,7 +497,8 @@ export function ChatArea({
           cursor = page.nextCursor;
         } while (loadAllOlderMessagesRef.current && cursor);
         return [...loaded, ...messages];
-      } catch {
+      } catch (error) {
+        noteErrorKind("chat", "loading older messages failed", error, { chatId });
         setOlderMessagesFailed(true);
         toast.error({
           title: t("chat.errors.loadOlderTitle"),
@@ -734,7 +736,8 @@ export function ChatArea({
     if (awaitingAdmission) return;
     setInferenceActivity(null);
     setContextStatus(null);
-    void generation.cancel().catch(() => {
+    void generation.cancel().catch((error) => {
+      noteErrorKind("chat", "stopping a reply failed", error, { chatId });
       toast.error({
         title: t("chat.errors.stopResponseTitle"),
         description: t("chat.errors.checkConnection"),
@@ -883,7 +886,8 @@ export function ChatArea({
     let connections: AgentConnectionListItem[];
     try {
       connections = await qc.fetchQuery(agentConnectionListQuery);
-    } catch {
+    } catch (error) {
+      noteErrorKind("agents", "loading the connections failed", error);
       toast.error({
         title: t("chat.messages.handOffFailed"),
         description: t("chat.errors.tryAgain"),
@@ -1035,6 +1039,7 @@ export function ChatArea({
       setVoiceActive(false);
       return true;
     } catch (error) {
+      noteErrorKind("voice", "ending a voice chat failed", error, { chatId });
       toast.error({
         title: t("chat.voice.endVoiceFailedTitle"),
         description:

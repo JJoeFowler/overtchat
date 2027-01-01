@@ -11,6 +11,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type { ModelCapabilities } from "@overtchat/shared";
 import { AlertCircle, Loader2, RefreshCw, X } from "lucide-react";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import {
   Combobox,
@@ -113,6 +114,37 @@ function probeKeyOf(
   ].join("\n");
 }
 
+/**
+ * The settings that reach a model: the provider, its address and key, and which
+ * model. It can ask the provider for its models.
+ *
+ * @remarks
+ * **The draft belongs to the parent.** What is kept here is the fetched list,
+ * whether the model is typed or picked from it, and the state of the request.
+ *
+ * **Fetching** happens on a button, or by itself half a second after the last
+ * change when `autoFetchModels` is on. The automatic fetch remembers the
+ * provider, format, address and API key it asked last, and doesn't ask the same
+ * again. The button always asks. What a change of these clears is said at
+ * `clearProbeState`. Another provider also empties the API key, which must not
+ * go to another company.
+ *
+ * **What the provider and the catalog say about a model** (context window,
+ * abilities, prices) is reported to the parent when exactly one model is picked
+ * from the fetched list. A typed name, several models, or another connection
+ * report "nothing known", so that no numbers of another model stay behind. That
+ * holds for a typed name even if it is in the list. A fetch that fails reports
+ * nothing at all, so what was known stays.
+ *
+ * A provider that this version of the app doesn't know is shown by its name and
+ * kept; the server knows better.
+ *
+ * @param props.draft - The connection as entered so far.
+ * @param props.onEndpointCorrected - Called when the server was found under a
+ *   fuller address, which is not a change to another server.
+ * @param props.imageModel - Offer only models and providers for pictures.
+ * @param props.multiple - Several models can be chosen at once.
+ */
 export function ConnectionFields({
   draft,
   previouslyUsedApiKeys = [],
@@ -190,6 +222,18 @@ export function ConnectionFields({
     ],
   );
 
+  /**
+   * Forgets what was fetched, because the connection is no longer the one that
+   * was asked.
+   *
+   * Every change of the provider, format, address or API key calls it. It
+   * clears the list, the error and the memory of the last automatic fetch, goes
+   * back to typing the model, and reports to the parent that nothing is known.
+   *
+   * What happens to the draft differs, and the callers do it: another provider
+   * sets its own format and address and empties the key and the model; another
+   * format empties the model; another address or key keeps it.
+   */
   function clearProbeState() {
     lastAutoProbeKeyRef.current = "";
     setModels([]);
@@ -215,6 +259,21 @@ export function ConnectionFields({
     );
   }
 
+  /**
+   * Asks the provider for its models and fits the choice to the answer.
+   *
+   * With nothing chosen yet, the first model is taken, except when several can
+   * be chosen, where nobody should get one they didn't pick. If all chosen
+   * models are in the list, it is shown as a list; if one isn't, the field
+   * stays a text field, so that the name isn't lost.
+   *
+   * A corrected address is reported last, and only if the address wasn't
+   * changed during the request.
+   *
+   * A failure is noted without the address or the key, and shown. What was
+   * known about the model stays, because a lost connection doesn't mean that
+   * anything has changed.
+   */
   const probe = useCallback(
     async (connection: ConnectionDraft) => {
       if (!connection.baseUrl) return;
@@ -273,6 +332,7 @@ export function ConnectionFields({
           onEndpointCorrected(correctedBaseUrl);
         }
       } catch (e) {
+        noteErrorKind("models", "listing a provider's models failed", e);
         setModels([]);
         onFetchedModels?.([]);
         // A transient fetch failure is not evidence that a previously

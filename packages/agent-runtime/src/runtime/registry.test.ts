@@ -4,6 +4,7 @@ import {
   type AgentProviderId,
 } from "@overtchat/agent-bridge";
 import type { AgentRuntimeEvent } from "@overtchat/agent-runtime/providers/types";
+import { keepNotes, setFullErrors, type DiagnosticNote } from "@overtchat/shared/diagnostics";
 
 const mocks = vi.hoisted(() => ({
   prompt: vi.fn(),
@@ -1853,6 +1854,119 @@ describe("agent runtime", () => {
       });
       return { registry, runtime };
     }
+
+    /**
+     * The coding agent's own failures reach the chat as events, which don't get
+     * into the log by themselves. Catches: a missing note, a note that repeats the agent's words
+     * without being asked to, and a note for a stop that somebody wanted.
+     */
+    it("notes what the coding agent reports, its words only when wanted, and no wanted stop", async () => {
+      // Arrange
+      const kept: DiagnosticNote[] = [];
+      keepNotes((note) => void kept.push(note));
+      const about = { provider: "codex", sessionId: "session" };
+      try {
+        const { registry, runtime } = await startCodex();
+
+        // Act and assert: an error it reports, and one that the runtime itself finds.
+        mocks.eventSubscriber?.({ type: "rpc_error", command: "prompt", code: "E_LIMIT", error: "private words" });
+        mocks.prompt.mockRejectedValueOnce(new Error("private words"));
+        await runtime.command({ type: "prompt", message: "Fix it" }, "message").catch(() => {});
+        expect(kept.map(({ what, details }) => [what, details])).toEqual([
+          ["the coding agent reported an error", { ...about, command: "prompt", code: "E_LIMIT" }],
+          ["the coding agent reported an error", { ...about, command: "prompt" }],
+        ]);
+
+        // A program that ends by itself is an own kind of note.
+        kept.length = 0;
+        setFullErrors(true);
+        mocks.eventSubscriber?.({ type: "process_exit", error: "exited with code 17" });
+        expect(kept).toMatchObject([{ area: "agents", what: "the coding agent ended by itself", details: { ...about, error: "exited with code 17" } }]);
+        await registry.stopAll();
+
+        // Its end is part of a stop that somebody asked for.
+        kept.length = 0;
+        const second = await startCodex();
+        mocks.stop.mockImplementation(async () => mocks.eventSubscriber?.({ type: "process_exit", error: "stopped" }));
+        await second.registry.stopAll();
+        expect(kept).toEqual([]);
+      } finally {
+        setFullErrors(false);
+        keepNotes(null);
+      }
+    });
+
+    /**
+     * Nobody waits for a queued message, so its failure is easily missed.
+     * Catches: one that stays in the queue without a trace in the log, and one
+     * that is sent again although the agent may have got it.
+     */
+    it("notes a queued message that could not be sent, and doesn't send it again", async () => {
+      // Arrange: a running turn and a message that waits for its end.
+      const kept: DiagnosticNote[] = [];
+      keepNotes((note) => void kept.push(note));
+      try {
+        const { registry, runtime } = await startCodex();
+        await runtime.command({ type: "prompt", message: "Start" }, "first");
+        await runtime.command({ type: "queue", message: "private words" }, "second");
+        mocks.prompt.mockRejectedValue(new Error("private words"));
+        const calls = mocks.prompt.mock.calls.length;
+
+        // Act: the turn ends, and later another one does.
+        mocks.eventSubscriber?.({ type: "agent_end", messages: [] });
+        await vi.waitFor(() => expect(kept.map(({ what }) => what)).toContain("a queued message could not be sent"));
+        mocks.eventSubscriber?.({ type: "agent_end", messages: [] });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        // Assert
+        expect(mocks.prompt).toHaveBeenCalledTimes(calls + 1);
+        expect(runtime.snapshot().queuedMessages).toMatchObject([{ id: "second", status: "uncertain" }]);
+        expect(kept.find(({ what }) => what === "a queued message could not be sent")?.details)
+          .toMatchObject({ provider: "codex", sessionId: "session", status: "uncertain" });
+        expect(JSON.stringify(kept)).not.toContain("private words");
+        await registry.stopAll();
+      } finally {
+        mocks.prompt.mockReset();
+        keepNotes(null);
+      }
+    });
+
+    /**
+     * The queue goes on when its state can't be saved, and only the log tells
+     * why a message shows up again after a restart. Catches: a failure without
+     * a note, and a note with the words of the message.
+     */
+    it("notes when a queued message's state can't be saved or removed", async () => {
+      // Arrange: a running turn and a message that waits for its end.
+      const kept: DiagnosticNote[] = [];
+      keepNotes((note) => void kept.push(note));
+      const saveQueuedMessages = vi.fn(async () => {});
+      const queueNotes = () => kept.filter(({ details }) => details?.command === "queue");
+      try {
+        const registry = new AgentRuntimeRegistry({ resolveImages: async () => [], saveQueuedMessages });
+        const runtime = await registry.getOrStart({
+          connectionId: "connection", workspaceId: "workspace", provider: "codex", target: { transport: "local" },
+          executable: "codex", cwd: "/workspace", sessionId: "session", providerSessionId: "provider-session",
+          providerSessionPath: "/sessions/provider-session.jsonl", launchConfig: {},
+        });
+        await runtime.command({ type: "prompt", message: "Start" }, "first");
+        await runtime.command({ type: "queue", message: "private words" }, "second");
+
+        // Act and assert: "sending" can't be saved, so the message waits.
+        saveQueuedMessages.mockRejectedValueOnce(new Error("private words"));
+        mocks.eventSubscriber?.({ type: "agent_end", messages: [] });
+        await vi.waitFor(() => expect(queueNotes()).toHaveLength(1));
+
+        // It is sent the next time, but can't be removed from the store.
+        saveQueuedMessages.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("private words"));
+        mocks.eventSubscriber?.({ type: "agent_end", messages: [] });
+        await vi.waitFor(() => expect(queueNotes()).toHaveLength(2));
+        expect(JSON.stringify(kept)).not.toContain("private words");
+        await registry.stopAll();
+      } finally {
+        keepNotes(null);
+      }
+    });
 
     it("reports a completed turn with a preview of the reply", async () => {
       const { registry, runtime } = await startCodex();

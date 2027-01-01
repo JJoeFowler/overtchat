@@ -8,6 +8,9 @@ import {
   resolveRoute,
   type RouterMessage,
 } from "./resolve";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const router: ModelRouterConfig = {
   patterns: [
@@ -115,6 +118,8 @@ describe("patterns", () => {
     await expect(
       resolve([user("/code a parser")]).choice,
     ).resolves.toMatchObject({ modelConfigId: "coder" });
+    // An administrator would otherwise only see the wrong model answer.
+    expectNote(notes, "models", "matching a router's patterns failed", { patterns: 2, error: "Error" });
   });
 });
 

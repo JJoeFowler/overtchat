@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { and, eq, like, lt } from "drizzle-orm";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { db } from "@/lib/db/client";
 import { verification } from "@/lib/db/schema";
 
@@ -46,7 +47,20 @@ function store(identifier: string, value: unknown, ttlMs: number, now: Date) {
     .run();
 }
 
-/** Removes the row as it reads it, so a request or code works only once. */
+/**
+ * Removes the row as it reads it, so a request or code works only once.
+ *
+ * Reading and deleting are one statement, so two requests at the same moment
+ * can't both get it. An expired row is deleted too. One that can't be read as
+ * JSON counts as missing and is noted in the log, because it shows that
+ * something else wrote to the table.
+ *
+ * @param identifier - The row's name: a prefix and the hash of the secret,
+ *   never the secret itself.
+ * @param now - The time to compare with.
+ * @returns What was stored, or null when there is nothing, it has expired or it
+ *   can't be read.
+ */
 function take<T>(identifier: string, now: Date): T | null {
   const row = db
     .delete(verification)
@@ -56,7 +70,8 @@ function take<T>(identifier: string, now: Date): T | null {
   if (!row || row.expiresAt <= now) return null;
   try {
     return JSON.parse(row.value) as T;
-  } catch {
+  } catch (error) {
+    noteErrorKind("auth", "a stored sign-in could not be read", error);
     return null;
   }
 }

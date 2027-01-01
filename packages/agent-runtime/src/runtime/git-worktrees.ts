@@ -149,6 +149,8 @@ async function removeWorktree(input) {
     // Git refuses worktrees with submodules or locks; the directory is ours to delete.
     fs.rmSync(worktree.root, { recursive: true, force: true });
   }
+  // Neither failure matters: git prunes by itself later, and a directory with
+  // another worktree in it has to stay.
   await git(["worktree", "prune"], mainRoot).catch(() => {});
   // Drop the repository's directory once its last worktree is gone.
   try {

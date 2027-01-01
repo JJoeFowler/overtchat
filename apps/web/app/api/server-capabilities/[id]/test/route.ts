@@ -1,4 +1,5 @@
 import { apiError } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { auth } from "@/lib/auth/server";
 import { serverCapabilityInputSchema } from "@/lib/capabilities/schema";
 import { getServerCapability } from "@/lib/db/serverCapabilities";
@@ -22,6 +23,33 @@ function silentWav(): Uint8Array<ArrayBuffer> {
   return new Uint8Array(audio);
 }
 
+/**
+ * Tries out the settings of a speech service before they are saved.
+ *
+ * `id` is "tts" for reading aloud or "stt" for writing down speech (404
+ * otherwise), and only administrators may test (401, 403). The settings in the
+ * body are checked first, so that a missing address, model or voice gets its
+ * own sentence (400), and so does a bundled service that isn't installed (409).
+ * A key that was left empty means the stored one, which the form never gets to
+ * see.
+ *
+ * The test is a real request through the same functions that the app uses
+ * later: a short sentence to speak, or a second of silence to write down. It
+ * may take a minute, and ends early when the person leaves.
+ *
+ * An answer with a good status isn't enough, because many wrong addresses
+ * answer with a web page. Audio must be named as such and have at least one
+ * byte, after which the rest is given up. A transcript must have a text, which
+ * may be empty, as silence has no words.
+ *
+ * A failure is noted in the log with the service and whether time ran out, and
+ * answered as 502. An error status of the provider is passed on with an
+ * explanation instead.
+ *
+ * @param request - The request with the settings as JSON.
+ * @param params - The service's id from the address.
+ * @returns 200 with a sentence for the form, or one of the errors above.
+ */
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -139,6 +167,9 @@ export async function POST(
           : "Connection successful. The provider accepted the test audio.",
     });
   } catch (error) {
+    noteErrorKind("speech", "testing a speech service failed", error, {
+      service: id, timedOut: signal.aborted,
+    });
     return Response.json(
       {
         error: signal.aborted

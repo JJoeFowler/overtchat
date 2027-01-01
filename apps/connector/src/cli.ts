@@ -27,6 +27,7 @@ import {
 import { CONNECTOR_VERSION } from "./version.js";
 import { runConnectorTerminalSmoke } from "./terminal.js";
 import { configureServiceLogging } from "./service-logging.js";
+import { startConnectorNotes } from "./notes.js";
 import { ConnectorInstanceLock } from "./lock.js";
 import { backupConnectorJournal } from "./journal-backup.js";
 import { stopWindowsService, uninstallWindowsService, watchWindowsServiceStop } from "./windows-service.js";
@@ -220,6 +221,7 @@ async function preflight(): Promise<void> {
 async function main(): Promise<void> {
   const parsed = parseArgs(process.argv.slice(2));
   if (parsed.command === "run" || parsed.command === "service-run") configureServiceLogging(parsed.command === "service-run");
+  if (parsed.command === "run" || parsed.command === "service-run") startConnectorNotes();
   switch (parsed.command) {
     case "service-stop":
     case "service-uninstall":

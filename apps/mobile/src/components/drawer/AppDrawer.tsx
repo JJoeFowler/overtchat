@@ -59,6 +59,7 @@ import { ChatRowMenu } from "./ChatRowMenu";
 import { CreateProjectSheet, type ProjectDetails } from "./CreateProjectSheet";
 import { ProjectIcon } from "@/components/projects/ProjectIcon";
 import { agentSessionStateColor } from "@/components/agents/AgentSessionStatus";
+import { noteErrorKind } from "@/lib/noteFailures";
 import { DrawerModeToggle } from "./DrawerModeToggle";
 
 /** How old the chat list may be when the drawer opens before it is asked for again. */
@@ -79,6 +80,33 @@ type ListEntry =
   | { kind: "date-header"; key: string; label: string }
   | { kind: "chat-row"; key: string; chat: ChatListItem; isActive: boolean };
 
+/**
+ * The app's drawer, on tablets a sidebar that is always there: chats and
+ * projects, or agents for administrators, and the account at the bottom.
+ *
+ * **The chat list** is built from the chats and projects as one flat list of
+ * rows, in this order: pinned chats, projects with their chats when unfolded,
+ * the button for a new project, and the other chats by date. A chat that is
+ * pinned and in a project is in both places. The project of the open chat
+ * unfolds by itself, and does so again when the person folds it.
+ *
+ * **Fresh data.** Opening the drawer, or returning to the app with it open,
+ * loads the list again if it is older than five seconds, because the dots for
+ * unread replies are read here. A sidebar that is always there has no opening,
+ * so it also watches for the end of replies. If loading fails, a list that is
+ * already there stays, and only a person who pulled it down is told, which
+ * `userRefreshing` remembers. Without a list, the error stands in its place.
+ *
+ * **Unread** are chats in which a reply ended, or a scheduled task wrote
+ * something, that nobody has seen yet. The open chat never counts.
+ *
+ * Copying, renaming, pinning, moving and deleting a chat are done by
+ * `useChatActions`, which the chat's header uses too. Rows for things the
+ * server doesn't support are left out, for example copying a chat on an older
+ * server.
+ *
+ * @param pinned - Whether the drawer is a permanent sidebar.
+ */
 export function AppDrawer({
   pinned = false,
   ...props
@@ -320,6 +348,11 @@ export function AppDrawer({
     router.navigate("/chat");
   }
 
+  /**
+   * Creates a project and opens it. If the server refuses, that is noted
+   * without the project's name and shown, and the sheet stays open with what
+   * was typed.
+   */
   function submitCreateProject(details: ProjectDetails) {
     createProjectMutation.mutate(
       details,
@@ -329,7 +362,10 @@ export function AppDrawer({
           props.navigation.closeDrawer();
           router.push(`/projects/${id}`);
         },
-        onError: (e) => toastError(t("sidebar.mobile.createProjectError"), e),
+        onError: (e) => {
+          noteErrorKind("projects", "could not create a project", e);
+          toastError(t("sidebar.mobile.createProjectError"), e);
+        },
       },
     );
   }
@@ -763,6 +799,20 @@ function ProjectRow({
   );
 }
 
+/**
+ * One chat in the drawer. A tap opens it, and holding it for 0.3 seconds opens
+ * the menu with its actions. A dot and bold text mark something unread, a small
+ * calendar a chat written by a scheduled task, and a pin a pinned one.
+ *
+ * The row only passes on what was chosen, with its chat. The menu's position is
+ * measured from the row, which is why the menu belongs to it.
+ *
+ * @param item - The chat.
+ * @param isActive - Whether it is the open one.
+ * @param indented - Whether it stands under its project.
+ * @param pinPending - Whether a pin of any chat is on its way to the server.
+ * @param copyable - Whether the server can give a chat as Markdown.
+ */
 function ChatRow({
   item,
   isActive,

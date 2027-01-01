@@ -4,6 +4,7 @@ import { ArrowLeft, Globe2, Plus } from "lucide-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
@@ -44,6 +45,20 @@ function values(items: string[]): ValueRow[] {
   return rows.length ? rows : [{ id: rowId(), value: "" }];
 }
 
+/**
+ * The form that adds or edits an MCP server, which is either a program that the
+ * server starts (stdio) or an address (HTTP).
+ *
+ * @remarks
+ * The fields of both kinds are kept, so that switching back and forth loses
+ * nothing. Only those of the chosen kind are saved. Lists are kept as rows with
+ * an id each, because rows can be empty or equal while they are edited, and
+ * empty ones are dropped when saving.
+ *
+ * The fields are filled once, when the form opens.
+ *
+ * @param props.server - The server to edit; left out for a new one.
+ */
 export function McpServerEditor({ server }: { server?: McpServer }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -149,6 +164,13 @@ export function McpServerEditor({ server }: { server?: McpServer }) {
     return null;
   }
 
+  /**
+   * Checks the form, saves the server and returns to the tools page.
+   *
+   * The same schema that the server uses finds mistakes, and the first is
+   * shown. A failure is noted without the name and the configuration, since it
+   * can contain keys, and shown in the form.
+   */
   async function save(event: React.FormEvent) {
     event.preventDefault();
     setError("");
@@ -168,6 +190,7 @@ export function McpServerEditor({ server }: { server?: McpServer }) {
       });
       void navigate({ to: "/settings/tools" });
     } catch (cause) {
+      noteErrorKind("mcp", "saving a server failed", cause);
       setError(getErrorMessage(cause, t("tools.mcp.editor.saveErrorFallback")));
     }
   }

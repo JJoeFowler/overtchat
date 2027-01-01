@@ -63,6 +63,7 @@ import { useAuthCookie } from "@/lib/auth/useAuthCookie";
 import { useChatPreferences } from "@/lib/chatPreferences";
 import { sameItems, shallowEqual } from "@/lib/equal";
 import { useTheme } from "@/lib/theme";
+import { noteLinkFailed } from "@/lib/noteFailures";
 import { CalendarLogo } from "../CalendarLogo";
 import { GmailLogo } from "../GmailLogo";
 import { CodeBlock } from "./CodeBlock";
@@ -852,7 +853,7 @@ function ResultRow({
   const domain = cleanDomain(result.link);
   return (
     <Pressable
-      onPress={() => Linking.openURL(result.link).catch(() => {})}
+      onPress={() => Linking.openURL(result.link).catch(noteLinkFailed("search result"))}
       style={({ pressed }) => [
         styles.resultRow,
         !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
@@ -922,7 +923,7 @@ function FetchStep({ part }: { part: FetchUrlPart }) {
     } : undefined;
     return (
       <Pressable
-        onPress={() => Linking.openURL(page.url).catch(() => {})}
+        onPress={() => Linking.openURL(page.url).catch(noteLinkFailed("page read"))}
         style={({ pressed }) => [
           styles.fetchRow,
           {
@@ -970,7 +971,7 @@ function FetchStep({ part }: { part: FetchUrlPart }) {
 
   return (
     <Pressable
-      onPress={() => Linking.openURL(page?.url ?? url ?? "").catch(() => {})}
+      onPress={() => Linking.openURL(page?.url ?? url ?? "").catch(noteLinkFailed("page read"))}
       style={({ pressed }) => [
         styles.fetchRow,
         { borderColor: colors.border, backgroundColor: colors.muted, opacity: pressed ? 0.7 : 1 },
@@ -1206,7 +1207,7 @@ function CalendarStep({ part }: { part: CalendarToolPart }) {
                 row.href ? t("chat.mobile.activity.opensInGoogleCalendar") : undefined
               }
               onPress={() => {
-                if (row.href) Linking.openURL(row.href).catch(() => {});
+                if (row.href) Linking.openURL(row.href).catch(noteLinkFailed("calendar"));
               }}
               style={({ pressed }) => [
                 styles.resultRow,

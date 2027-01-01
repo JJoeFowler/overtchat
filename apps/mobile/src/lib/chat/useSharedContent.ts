@@ -5,6 +5,7 @@ import * as Sharing from "expo-sharing";
 import { useEffect, useEffectEvent } from "react";
 import { Platform } from "react-native";
 import { toastError } from "@/lib/toast";
+import { noteErrorKind } from "@/lib/noteFailures";
 import {
   isSharedFile,
   onShareAnnounced,
@@ -16,10 +17,19 @@ import {
 } from "./sharedContent";
 
 /**
- * Opens what another app shared with OvertChat (Android's share sheet) in a
- * new chat. A share waits in the native module until a signed-in user is
- * here, so one that started the app at the sign-in screen opens after it.
- * iOS has no share extension, and without one the module throws.
+ * Opens what another app shared with OvertChat (Android's share sheet) in a new
+ * chat. A share waits in the native module until a signed-in user is here, so
+ * one that started the app at the sign-in screen opens after it. iOS has no
+ * share extension, and without one the module throws, so nothing happens there.
+ *
+ * It looks once when the screen appears, and again at each announcement. The
+ * looks form a queue, so the second finds what the first left, which is
+ * normally nothing, instead of opening the same share twice. An error is noted
+ * and ends only its own turn: without the catch, every later share would wait
+ * behind a failed one forever.
+ *
+ * @param startSharedChat - Starts the new chat with the files and the text. The
+ *   screen is brought to the front after it.
  */
 export function useSharedContent(
   startSharedChat: (content: SharedContent) => void,
@@ -44,13 +54,31 @@ export function useSharedContent(
           const content = await takeShare();
           if (content) open(content);
         })
-        .catch(() => {});
+        .catch((error) => noteErrorKind("sharing", "could not take what was shared", error));
     };
     take();
     return onShareAnnounced(take);
   }, []);
 }
 
+/**
+ * Takes the waiting share out of the native module.
+ *
+ * 1. Without anything waiting, it says so if a share was announced, and stays
+ *    silent if it only looked.
+ * 2. If there are files, Android is asked for copies that can be read. Shared
+ *    links are left alone, because resolving one would fetch it. If the files
+ *    can't be read, that is noted with the number of things shared but not
+ *    their names, the person is told, and the share is dropped.
+ * 3. The share is cleared, so it isn't found again.
+ * 4. Files of a kind the server can't read, and those Android gave no copy of,
+ *    are left out, and the person is told how many.
+ *
+ * @returns The files and the text for a new chat, or `undefined` if nothing
+ *   usable is left.
+ * @throws If the native module can't be asked at all. The queue in
+ *   `useSharedContent` notes that.
+ */
 async function takeShare(): Promise<SharedContent | undefined> {
   const announced = takeShareAnnouncement();
   const payloads = Sharing.getSharedPayloads();
@@ -65,6 +93,7 @@ async function takeShare(): Promise<SharedContent | undefined> {
     try {
       resolved = keepSharedFiles(await Sharing.getResolvedSharedPayloadsAsync());
     } catch (error) {
+      noteErrorKind("sharing", "could not read the shared files", error, { count: payloads.length });
       Sharing.clearSharedPayloads();
       toastError(i18n.t("chat.mobile.incomingShare.readFailed"), error);
       return;

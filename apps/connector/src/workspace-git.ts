@@ -1,3 +1,4 @@
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import type { AgentWorkspaceGitStatus } from "@overtchat/agent-bridge";
 import {
   inspectAgentWorkspaceGitStatus,
@@ -289,7 +290,8 @@ export class WorkspaceGitWatches {
           this.settleFirstStatus(workspace, null);
         },
       });
-    } catch {
+    } catch (error) {
+      noteErrorKind("agents", "could not watch the workspaces for changes", error, { tries: host.restartAttempt + 1 });
       this.scheduleRestart(host);
       return;
     }

@@ -1,4 +1,5 @@
 import "server-only";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 
 export const MAX_BYTES_IMAGE = 20 * 1024 * 1024;
 export const MAX_BYTES_DOC = 15 * 1024 * 1024;
@@ -123,6 +124,7 @@ async function readPdf(buffer: Buffer): Promise<{ text: string; pageCount: numbe
     if ((err as { name?: string })?.name === "PasswordException") {
       throw new ExtractionError("This PDF is password-protected.", 422);
     }
+    noteErrorKind("uploads", "reading a PDF failed", err, { size: buffer.length });
     throw new ExtractionError(`Failed to read PDF: ${(err as Error).message}`, 422);
   }
   const { text, totalPages } = await extractText(pdf, { mergePages: true });

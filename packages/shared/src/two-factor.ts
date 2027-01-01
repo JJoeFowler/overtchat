@@ -1,3 +1,4 @@
+import { noteErrorKind } from "./note-error-kind";
 import { i18n } from "./i18n/i18n";
 
 /** Two-factor sign-in contract shared by the web, desktop, and mobile clients. */
@@ -120,8 +121,29 @@ function stopIfAborted(signal: AbortSignal) {
 /**
  * Waits for the user's other device to answer a sign-in approval request.
  * `read` loads `GET /api/auth/two-factor/approval`; with `wait`, the server
- * holds it open until the answer arrives. A dropped connection is retried a
- * few times before giving up.
+ * holds it open until the answer arrives. A dropped connection is retried a few
+ * times before giving up.
+ *
+ * Until one request has succeeded, they ask without waiting, so that the screen
+ * has something to show at once. After that, each waits, and a new one follows
+ * whenever the server ends one without an answer. Each failure is noted, and
+ * only failures in a row count, because somebody may take minutes to find the
+ * other device, and a connection can drop several times in that time. After
+ * each step it looks at the signal, so that nothing is reported to a screen
+ * that is gone.
+ *
+ * @param options.read - asks the server once.
+ * @param options.onPending - gets the state after every request that has no
+ *   answer yet.
+ * @param options.signal - ends the waiting. A request, or a wait before the
+ *   next try, that is already running comes to its end first.
+ * @param options.retryDelayMs - how long to wait after a failure, in
+ *   milliseconds.
+ * @param options.maxFailures - how many failures in a row end it.
+ * @returns the answer of the other device, or that the request is no longer
+ *   valid.
+ * @throws the last error of `read` after too many failures, and the signal's
+ *   reason once it is aborted.
  */
 export async function waitForSignInApproval({
   read,
@@ -146,6 +168,7 @@ export async function waitForSignInApproval({
       failures = 0;
     } catch (error) {
       stopIfAborted(signal);
+      noteErrorKind("auth", "asking for a sign-in approval failed", error);
       if (++failures >= maxFailures) throw error;
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
       continue;

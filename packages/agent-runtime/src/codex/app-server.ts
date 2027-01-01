@@ -1,4 +1,5 @@
 import type { AgentProcess, HostTarget } from "@overtchat/agent-runtime/runtime/process";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { spawnOnHost } from "@overtchat/agent-runtime/runtime/process";
 import {
   JsonlDecoder,
@@ -330,12 +331,19 @@ export class CodexAppServer {
     pending.resolve(record.result);
   }
 
+  /**
+   * Passes an event of Codex on to all subscribers, in the order in which they
+   * subscribed. One that throws is noted with the event's method, and the others
+   * still get the event.
+   */
   private emitNotification(notification: CodexAppServerNotification): void {
     for (const subscriber of this.notificationSubscribers) {
       try {
         subscriber(notification);
-      } catch {
+      } catch (error) {
         // A consumer failure must not escape the provider process boundary.
+        // The chat misses this event, so it is noted. Method names are Codex's own.
+        noteErrorKind("agents", "an event of the coding agent was lost", error, { method: notification.method });
       }
     }
   }

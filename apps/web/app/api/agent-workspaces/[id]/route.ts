@@ -1,3 +1,9 @@
+/**
+ * One workspace of a coding agent: POST reads its sessions again, DELETE
+ * removes it.
+ */
+
+import { noteConnectorError } from "@/lib/agents/connector/note";
 import { auth } from "@/lib/auth/server";
 import {
   connectionErrorMessage,
@@ -17,8 +23,29 @@ import {
   toSessionListItem,
 } from "@/lib/db/agentConnections";
 
+/**
+ * Seconds this route may run; listing the sessions of a large folder takes a
+ * while.
+ */
 export const maxDuration = 60;
 
+/**
+ * Reads the agent's sessions in this folder again and saves them.
+ *
+ * Sessions can also be started outside OvertChat, in a terminal for instance,
+ * so the machine is asked and the database brought up to date with its answer.
+ * The live state that the broker knows, such as a running turn, is added to
+ * each session that is returned.
+ *
+ * It requires a signed-in administrator who owns the workspace (401, 403, 404).
+ * A failure, including a provider that this version doesn't know, is noted in
+ * the log with the workspace's id and answered as 400. The saved sessions stay
+ * as they were then.
+ *
+ * @param req - The request; its body is ignored.
+ * @param params - The workspace's id from the address.
+ * @returns 200 with `{ sessions }`, or one of the errors above.
+ */
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -53,6 +80,7 @@ export async function POST(
       ),
     });
   } catch (error) {
+    noteConnectorError("listing the sessions failed", error, { workspaceId: id });
     return Response.json(
       {
         error: connectionErrorMessage(
@@ -67,6 +95,21 @@ export async function POST(
   }
 }
 
+/**
+ * Removes a workspace from OvertChat, after asking its connector to stop the
+ * agents that run in it. The folder itself is not touched.
+ *
+ * A stop that fails is noted in the log and doesn't keep the workspace from
+ * being removed, because its machine may be away for good. The note explains an
+ * agent that kept running.
+ *
+ * The checks are those of POST.
+ *
+ * @param req - The request; only its headers are read.
+ * @param params - The workspace's id from the address.
+ * @returns 204 when the row is gone, 404 when it doesn't exist, belongs to
+ *   somebody else, or disappeared in the meantime.
+ */
 export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -85,7 +128,7 @@ export async function DELETE(
       type: "stop_workspace",
       workspaceId: id,
     })
-    .catch(() => {});
+    .catch((error) => noteConnectorError("stopping a workspace failed", error, { workspaceId: id }));
   const deleted = await deleteAgentWorkspace(id, session.user.id);
   return deleted
     ? new Response(null, { status: 204 })

@@ -1,3 +1,4 @@
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import {
   OpenCode,
   type AgentInfo,
@@ -647,7 +648,11 @@ export class OpenCodeRuntimeClient implements AgentRuntimeClient {
     } catch (error) {
       if (submissionId) {
         if (this.acceptedSubmissions.has(submissionId)) return;
-        const messages = await this.fetchSubmissionHistory(this.session!).catch(() => []);
+        const messages = await this.fetchSubmissionHistory(this.session!).catch((failure) => {
+          // The person is told that sending failed, although it may have arrived.
+          noteErrorKind("agents", "could not check whether a message arrived", failure, { provider: "opencode" });
+          return [];
+        });
         const accepted = messages.find(
           (item) => item.type === "user" && openCodeSubmissionId(item.metadata) === submissionId,
         );

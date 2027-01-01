@@ -85,6 +85,7 @@ async function prepareServer(
   try {
     prepared = JSON.parse(result.stdout);
   } catch {
+    // Not noted: what is missing below makes the start fail, which is shown.
     prepared = null;
   }
   const directory =

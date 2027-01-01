@@ -1,5 +1,6 @@
 import "server-only";
 import { clipText, markdownToPlainText } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { awaitedChatTitle } from "@/lib/title";
 import { chatReplyPreview } from "./preview";
 import { sendPushNotification } from "./sender";
@@ -12,6 +13,17 @@ const TITLE_WAIT_MS = 5_000;
 /**
  * Tells the owner's phones a reply is ready. A phone that shows previews gets
  * the chat's title over the start of the reply, like a message from the chat.
+ * The others get a sentence that says nothing about the content.
+ *
+ * A first reply can finish before its title does, so this waits a moment for
+ * it. If that takes longer than five seconds, or fails, the alert goes without
+ * the title. Only a failure is noted in the log. A scheduled task needs no
+ * title, since its name is used.
+ *
+ * @param userId - Whose phones.
+ * @param chatId - The chat that a tap opens.
+ * @param streamId - The reply. It tells the alerts of one chat apart.
+ * @param parts - The parts of the reply, for the preview.
  */
 export async function notifyChatComplete(
   userId: string,
@@ -25,7 +37,10 @@ export async function notifyChatComplete(
   // An alert without the title beats no alert.
   const title =
     taskName ??
-    (await awaitedChatTitle(chatId, userId, TITLE_WAIT_MS).catch(() => null));
+    (await awaitedChatTitle(chatId, userId, TITLE_WAIT_MS).catch((error) => {
+      noteErrorKind("push", "waiting for a chat's title failed", error, { chatId });
+      return null;
+    }));
   return sendPushNotification({
     userId,
     kind: "chat",

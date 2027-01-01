@@ -1,3 +1,5 @@
+import { noteError } from "@overtchat/shared/diagnostics";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { withResponseStyle, withTurnResponseStyle } from "@/lib/chat/response-style";
 import { withReplayableToolCalls } from "@/lib/chat/tool-replay";
 import { notifyChatComplete } from "@/lib/notifications/chat";
@@ -1088,6 +1090,7 @@ export async function runChat(
         onError(error) {
           if (streamError === null) {
             streamError = error;
+            noteErrorKind("chat", "a reply failed", error, { chatId, streamId, providerId: modelConfig.providerId });
             console.error("[chat-stream]", error);
           }
         },
@@ -1328,19 +1331,22 @@ export async function runChat(
                 streamId,
                 assistantMessage.parts,
                 options.unattended?.title,
-              ).catch(() =>
-                console.error("[push] Could not send chat notification."),
-              );
-            } catch {
+              ).catch((error) => {
+                noteErrorKind("push", "sending a chat notification failed", error, { chatId });
+                console.error("[push] Could not send chat notification.");
+              });
+            } catch (error) {
+              noteErrorKind("push", "sending a chat notification failed", error, { chatId });
               console.error("[push] Could not send chat notification.");
             }
           }
         } catch (error) {
+          noteErrorKind("chat", "saving a reply failed", error, { chatId, streamId });
           console.error("[persist-assistant]", error);
           try {
             await clearActiveStreamId(chatId, streamId);
           } catch (cleanupError) {
-            console.error("[clear-active-stream]", cleanupError);
+            noteError("chat", "clearing the running reply failed", cleanupError, { chatId, streamId });
           }
         } finally {
           cancelRegistry.unregister(streamId);
@@ -1412,7 +1418,7 @@ export async function runChat(
           error: error instanceof Error ? error.message : "Generation setup failed.",
         });
       } catch (cleanupError) {
-        console.error("[clear-active-stream]", cleanupError);
+        noteError("chat", "recording a failed reply failed", cleanupError, { chatId, streamId });
       }
     }
     throw error;
@@ -1570,12 +1576,14 @@ export function chatErrorResponse(error: unknown): Response {
     return new Response(error.message, { status: error.status });
   }
   if (isProviderConfigurationError(error)) {
+    noteErrorKind("chat", "the model configuration was refused", error);
     console.warn("[chat-config]", error.message);
     return new Response(`Model configuration error: ${error.message}`, {
       status: 503,
     });
   }
 
+  noteErrorKind("chat", "starting a reply failed", error);
   console.error("[chat-route]", error);
   return new Response("Unable to start chat generation", { status: 500 });
 }

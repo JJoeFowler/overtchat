@@ -5,6 +5,9 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/title", () => ({ awaitedChatTitle: mocks.title }));
 vi.mock("./sender", () => ({ sendPushNotification: mocks.send }));
 import { notifyChatComplete, notifyScheduledRunFailed } from "./chat";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -49,6 +52,9 @@ describe("chat notifications", () => {
       expect(sent.preview).not.toHaveProperty("title");
     }
     expect(mocks.send).toHaveBeenCalledTimes(2);
+    // The alert looks like that of a chat without a title, so only the note
+    // tells that reading it failed.
+    expectNote(notes, "push", "waiting for a chat's title failed", { chatId: "chat", error: "Error" });
   });
 
   it("shows a Markdown reply as plain text", async () => {

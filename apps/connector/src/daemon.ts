@@ -1,3 +1,4 @@
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { ConnectorTerminalManager } from "./terminal.js";
 import { createHash } from "node:crypto";
 import type {
@@ -1013,12 +1014,16 @@ export class ConnectorDaemon {
           if (!attemptedProviderAction) throw error;
           throw unknownCommandOutcome(error);
         }
-        await this.flushCapture(request.session.sessionId).catch(() => {});
+        // The command has failed already, and its own error is what counts. What
+        // can't be saved any more is only noted.
+        await this.flushCapture(request.session.sessionId).catch((failure) =>
+          noteErrorKind("agents", "could not save a session's timeline", failure, { sessionId: request.session.sessionId }));
         if (this.storesClosing) {
           if (!attemptedProviderAction) throw error;
           throw unknownCommandOutcome(error);
         }
-        await this.journal.flush().catch(() => {});
+        await this.journal.flush().catch((failure) =>
+          noteErrorKind("agents", "could not save the journal of commands", failure, { sessionId: request.session.sessionId }));
         if (this.storesClosing) {
           if (!attemptedProviderAction) throw error;
           throw unknownCommandOutcome(error);

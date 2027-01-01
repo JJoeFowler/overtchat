@@ -28,11 +28,20 @@ import {
 } from "@/lib/queries/personalization";
 import { useTheme } from "@/lib/theme";
 import { toastSuccess } from "@/lib/toast";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 export type MemoryEditorSheetRef = {
   present: (memory?: Memory) => void;
 };
 
+/**
+ * The sheet for writing a new memory or changing one. `present` decides which,
+ * by the memory it gets, and fills the fields anew each time.
+ *
+ * It is opened one frame later, so that the fields already have their new text
+ * when it slides in. Both fields must have text, and a changed memory must
+ * differ from the saved one.
+ */
 export const MemoryEditorSheet = forwardRef<MemoryEditorSheetRef>(
   function MemoryEditorSheet(_props, ref) {
     const { colors, radii, fonts } = useTheme();
@@ -87,6 +96,11 @@ export const MemoryEditorSheet = forwardRef<MemoryEditorSheetRef>(
     const bottomPadding =
       keyboardHeight > 0 ? keyboardHeight + 16 : insets.bottom + 16;
 
+    /**
+     * Saves the memory and closes the sheet. A failure keeps the sheet open
+     * with the text, shows the reason in it, and is noted without the memory's
+     * content.
+     */
     async function submit() {
       if (!canSubmit) return;
       setError("");
@@ -106,6 +120,7 @@ export const MemoryEditorSheet = forwardRef<MemoryEditorSheetRef>(
         }
         sheetRef.current?.dismiss();
       } catch (cause) {
+        noteErrorKind("personalization", "could not save a memory", cause);
         setError(
           cause instanceof Error
             ? cause.message

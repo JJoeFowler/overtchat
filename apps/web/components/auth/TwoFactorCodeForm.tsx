@@ -13,29 +13,51 @@ import {
   waitForSignInApproval,
   type SignInApprovalState,
 } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authClient } from "@/lib/auth/client";
 
+/**
+ * The ways to prove the second step: approval on another device, a code from an
+ * authenticator app, or a backup code.
+ */
 type Method = "approval" | "totp" | "backup";
 
 /** The method this browser last signed in with, so returning users start there. */
 const METHOD_STORAGE_KEY = "overtchat_two_factor_method";
 
+/**
+ * Reads which method this browser used last.
+ *
+ * @returns `approval` or `totp`; null when nothing usable is stored or storage
+ *   can't be read, which is noted. Never `backup`, see `rememberMethod`.
+ */
 function lastMethod(): Method | null {
   try {
     const value = localStorage.getItem(METHOD_STORAGE_KEY);
     return value === "approval" || value === "totp" ? value : null;
-  } catch {
+  } catch (error) {
+    noteErrorKind("storage", "reading the browser's storage failed", error, { used: "two-factor method" });
     return null;
   }
 }
 
+/**
+ * Keeps the method that has just worked, as the start for the next sign-in.
+ *
+ * A backup code is stored as `totp`. It works only once and is meant for
+ * emergencies, so nobody should start there; the authenticator's form is also
+ * the one with the link to backup codes.
+ *
+ * A failure is only noted, because the sign-in itself has succeeded.
+ */
 function rememberMethod(method: Method) {
   try {
     localStorage.setItem(METHOD_STORAGE_KEY, method === "approval" ? "approval" : "totp");
-  } catch {
+  } catch (error) {
+    noteErrorKind("storage", "writing to the browser's storage failed", error, { used: "two-factor method" });
     // Storage is unavailable; the next sign-in starts with the default.
   }
 }
@@ -213,7 +235,33 @@ type ApprovalView =
   | { step: "verifying"; number: number }
   | { step: "ended"; message: string };
 
-/** Asks the user's signed-in devices to approve, and waits for the answer. */
+/**
+ * Asks the person's other signed-in devices to approve this sign-in, shows the
+ * number to choose there, and waits for the answer.
+ *
+ * @remarks
+ * **The steps,** as `view` shows them: `sending` the request, `waiting` with
+ * the number, `verifying` after the approval, and `ended` with a message and a
+ * button for a new request. The number shows that the person approving looks at
+ * this very sign-in.
+ *
+ * All of it runs in one effect for each attempt; the button raises `attempt`,
+ * which starts the effect again. Closing the form or starting again stops
+ * sending and waiting. The final check of the code can't be stopped, so it can
+ * still sign the person in; only its result is ignored. After each wait the
+ * code looks first whether it was stopped, so that an old attempt can't change
+ * the screen of a new one.
+ *
+ * **Three kinds of failure lead to three places.** If the password step has
+ * expired when the request is sent or the code is checked, everything starts
+ * again from there; if it expires during the wait, this attempt ends and the
+ * next one finds out. Any other refusal of the request makes the parent show
+ * the form for a code. Anything else, including a lost connection, which is
+ * noted, ends this attempt here and allows another.
+ *
+ * The callbacks go through effect events, so that a parent drawing again with
+ * new functions doesn't send a second request to the devices.
+ */
 function SignInApproval({
   onApproved,
   onRestart,
@@ -291,8 +339,9 @@ function SignInApproval({
     // Start on the next tick: a mount that is immediately undone, like
     // StrictMode's, must not notify the user's devices.
     const start = setTimeout(() => {
-      run().catch(() => {
+      run().catch((error) => {
         if (signal.aborted) return;
+        noteErrorKind("auth", "waiting for a sign-in approval failed", error);
         setView({
           step: "ended",
           message: i18n.t("auth.twoFactor.approval.networkError"),

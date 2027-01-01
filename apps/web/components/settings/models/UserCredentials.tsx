@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
@@ -62,6 +63,23 @@ export function UserCredentials({
   );
 }
 
+/**
+ * One person's own key and address for a model that each person pays for or
+ * reaches in their own way.
+ *
+ * @remarks
+ * The row shows only the end of a saved key. The fields are filled when editing
+ * starts and not when the row appears, because the saved values may arrive or
+ * change in between.
+ *
+ * It has a form of its own, so that Enter saves this row and not the model
+ * around it.
+ *
+ * @param props.defaultBaseUrl - The model's address, shown where the person has
+ *   none of their own.
+ * @param props.credential - What is saved for this person; undefined when they
+ *   use the model's.
+ */
 function UserCredentialRow({
   modelId,
   user,
@@ -90,6 +108,15 @@ function UserCredentialRow({
     setEditing(true);
   }
 
+  /**
+   * Saves or removes this person's key and address. Two empty fields mean the
+   * same as removing, because then the model's own count.
+   *
+   * Both are always sent together. A failure is noted without the person, the
+   * key or the address, and shown; what was typed stays.
+   *
+   * @param remove - Remove both, whatever is in the fields.
+   */
   async function save(remove: boolean) {
     const key = apiKey.trim() || null;
     const url = baseUrl.trim() || null;
@@ -109,6 +136,7 @@ function UserCredentialRow({
         description: who,
       });
     } catch (err) {
+      noteErrorKind("models", "saving a person's credentials failed", err);
       toast.error({
         title: t("models.userCredentials.saveErrorTitle"),
         description: getErrorMessage(

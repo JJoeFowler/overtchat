@@ -15,6 +15,7 @@ import {
 } from "@/lib/queries/chats";
 import { useProjects } from "@/lib/queries/projects";
 import { toastError, toastSuccess } from "@/lib/toast";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 export type ChatActionTarget = Pick<
   ChatListItem,
@@ -73,7 +74,10 @@ export function useChatActions({
       { id, title },
       {
         onSuccess: () => toastSuccess(i18n.t("chat.mobile.actions.renamed")),
-        onError: (e) => toastError(i18n.t("chat.mobile.actions.renameFailed"), e),
+        onError: (e) => {
+          noteErrorKind("chat", "could not rename a chat", e);
+          toastError(i18n.t("chat.mobile.actions.renameFailed"), e);
+        },
       },
     );
   }
@@ -84,11 +88,13 @@ export function useChatActions({
       setPinned(
         { id: item.id, pinned: !item.pinned },
         {
-          onError: (error) =>
+          onError: (error) => {
+            noteErrorKind("chat", "could not pin or unpin a chat", error);
             toastError(
               item.pinned ? i18n.t("chat.mobile.actions.unpinFailed") : i18n.t("chat.mobile.actions.pinFailed"),
               error,
-            ),
+            );
+          },
         },
       );
     },
@@ -103,7 +109,10 @@ export function useChatActions({
       { id, projectId },
       {
         onSuccess: () => onMoved?.(projectId),
-        onError: (e) => toastError(i18n.t("chat.mobile.actions.moveFailed"), e),
+        onError: (e) => {
+          noteErrorKind("chat", "could not move a chat", e);
+          toastError(i18n.t("chat.mobile.actions.moveFailed"), e);
+        },
       },
     );
   }
@@ -118,7 +127,10 @@ export function useChatActions({
         }
         toastSuccess(i18n.t("chat.mobile.actions.deletedTitle"));
       },
-      onError: (e) => toastError(i18n.t("chat.mobile.actions.deleteFailed"), e),
+      onError: (e) => {
+        noteErrorKind("chat", "could not delete a chat", e);
+        toastError(i18n.t("chat.mobile.actions.deleteFailed"), e);
+      },
     });
   }
 

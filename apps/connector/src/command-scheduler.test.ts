@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { keepNotes, type DiagnosticNote } from "@overtchat/shared/diagnostics";
 import type { AgentDaemonRequest, HostConnectorCommand } from "@overtchat/agent-bridge";
 import {
   ConnectorCommandScheduler,
@@ -216,6 +217,33 @@ describe("ConnectorCommandScheduler", () => {
     await scheduler.drain();
     expect(started).toEqual(["install", "hosts"]);
     install.resolve();
+  });
+
+  /**
+   * A command that fails is answered with its error, but an answer can fail too.
+   * The server then waits in vain. Catches: such a failure without a note, on
+   * either of the two ways, and a lane that stays blocked by it.
+   */
+  it("notes a command that got no answer, and goes on", async () => {
+    const notes: DiagnosticNote[] = [];
+    keepNotes((note) => void notes.push(note));
+    try {
+      const handle = vi.fn(async () => { throw new Error("private words"); });
+      const scheduler = new ConnectorCommandScheduler(handle, { workspace: 1 });
+      scheduler.enqueue({ type: "request", requestId: "links", request: { type: "set_machine_links", sshAliases: [] } });
+      scheduler.enqueue({ type: "request", requestId: "one", request: { type: "list_ssh_hosts" } });
+      scheduler.enqueue({ type: "request", requestId: "two", request: { type: "list_ssh_hosts" } });
+      await scheduler.drain();
+      expect(handle).toHaveBeenCalledTimes(3);
+      expect(notes.map(({ what, details }) => [what, details?.command]).sort()).toEqual([
+        ["a command got no answer", "list_ssh_hosts"],
+        ["a command got no answer", "list_ssh_hosts"],
+        ["a command got no answer", "set_machine_links"],
+      ]);
+      expect(JSON.stringify(notes)).not.toContain("private words");
+    } finally {
+      keepNotes(null);
+    }
   });
 
   it("keeps a machine's link, its removal and an update out of the lanes too", async () => {

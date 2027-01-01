@@ -1,3 +1,5 @@
+import { note } from "@overtchat/shared/diagnostics";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { agentHostLabel } from "@/lib/agents/workspaces";
 import "server-only";
 import { createHash } from "node:crypto";
@@ -38,8 +40,47 @@ type ExpoTicket = {
   details?: { error?: string };
 };
 
-// Submit directly in batches and handle immediate Expo tickets.
-// Delivery is best-effort: there is no retry queue or receipt polling.
+/**
+ * Notes which reasons Expo gave for refusing messages, and how many of each.
+ *
+ * Expo answers "fine" for the whole batch and refuses single messages inside
+ * it, so this is the only trace of a phone that gets nothing. One note for each
+ * reason, not for each phone. Expo's own words can carry a phone's token, so
+ * only its fixed error name is kept, such as "InvalidCredentials".
+ *
+ * @param tickets - Expo's answers, one for each message of a group.
+ */
+function noteRefusals(tickets: ExpoTicket[]) {
+  const reasons = new Map<string, number>();
+  for (const ticket of tickets) {
+    if (ticket.status === "ok") continue;
+    const reason = String(ticket.details?.error ?? "none given");
+    reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  }
+  for (const [reason, devices] of reasons) {
+    note("push", "Expo refused to deliver", { reason, devices, of: tickets.length });
+  }
+}
+
+/**
+ * Sends a notification to Expo, which passes it on to the phones.
+ *
+ * The devices go in groups of up to 100, all groups side by side, and each has
+ * 10 seconds. The answer has one ticket per message in the same order. A ticket
+ * that says the app is gone from the phone removes that device. Other
+ * complaints keep it, because they can come from this server's own settings.
+ *
+ * Delivery is best-effort: there is no retry queue or receipt polling. A group
+ * that can't be sent is noted in the log with its size, and the others still
+ * go. A group that Expo refuses, and an answer that doesn't fit the group, are
+ * noted too, and refused messages by `noteRefusals`. The console also gets a
+ * line for each, without any token.
+ *
+ * @param devices - Whom to tell. An empty list sends nothing.
+ * @param message - Makes the message for one device, since not every device
+ *   shows previews.
+ * @returns Resolves when every group was sent or failed.
+ */
 async function deliver(
   devices: PushDevice[],
   message: (device: PushDevice) => Record<string, unknown>,
@@ -67,14 +108,20 @@ async function deliver(
           signal: AbortSignal.timeout(10_000),
         });
         if (!response.ok) {
+          note("push", "Expo refused the notifications", { status: response.status, devices: batch.length });
           console.warn(`[push] Expo returned HTTP ${response.status}.`);
           return;
         }
         const { data } = (await response.json()) as { data?: ExpoTicket[] };
         if (!Array.isArray(data) || data.length !== batch.length) {
+          note("push", "Expo's answer could not be used", {
+            tickets: Array.isArray(data) ? data.length : null,
+            devices: batch.length,
+          });
           console.warn("[push] Unexpected Expo ticket response.");
           return;
         }
+        noteRefusals(data);
         data.forEach((ticket, index) => {
           if (ticket.status === "ok") return;
           if (ticket.details?.error === "DeviceNotRegistered") {
@@ -86,7 +133,8 @@ async function deliver(
             "[push] Expo rejected a notification. Check push credentials and device registration.",
           );
         });
-      } catch {
+      } catch (error) {
+        noteErrorKind("push", "sending notifications failed", error, { devices: batch.length });
         // Never log tokens, message bodies, or provider responses.
         console.warn("[push] Could not send notification to Expo.");
       }

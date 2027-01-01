@@ -40,6 +40,7 @@ import {
   useModelPreferences,
   useSetDefaultModel,
 } from "@/lib/queries/modelPreferences";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 type ModelPickerPanel = "models" | "thinking";
 
@@ -48,8 +49,25 @@ export interface ModelPickerSheetRef {
   dismiss: () => void;
 }
 
+/**
+ * More models than this get a search field at once. With this many or fewer, a
+ * button opens it.
+ */
 const SEARCH_THRESHOLD = 7;
 
+/**
+ * The sheet for choosing a model, and, on a second panel, how hard it thinks.
+ * The chosen model can also be made the default for new chats.
+ *
+ * Opening it reads the person's preferences again, since the default can have
+ * been changed on another device, and starts without a search on the panel that
+ * was asked for. Choosing a model or a level closes it.
+ *
+ * The button for the default sets the chosen model, or clears it if it already
+ * is the default. It is locked until the preferences are there and while they
+ * are saved. A default that can't be saved is noted and shown in a dialog of
+ * the system.
+ */
 export const ModelPickerSheet = forwardRef<
   ModelPickerSheetRef,
   {
@@ -86,6 +104,7 @@ export const ModelPickerSheet = forwardRef<
   const setDefault = useSetDefaultModel();
   const defaultModelId = preferences.data?.defaultModelId;
   const [panel, setPanel] = useState<ModelPickerPanel>("models");
+  // The sheet is as high as its content, up to this.
   const sheetMaxHeight = Math.min(640, Math.round(height * 0.86));
   const showSearch =
     panel === "models" &&
@@ -98,10 +117,13 @@ export const ModelPickerSheet = forwardRef<
     () => reasoningOptionsForControls(reasoningControls),
     [reasoningControls],
   );
+  // "default" stands for the level that the model uses by itself, which is the
+  // one shown.
   const effectiveReasoningLevel =
     reasoningLevel === "default"
       ? reasoningControls?.defaultLevel
       : reasoningLevel;
+  // With a single level there is nothing to choose.
   const showThinking = reasoningOptions.length > 1;
 
   useImperativeHandle(ref, () => ({
@@ -117,6 +139,8 @@ export const ModelPickerSheet = forwardRef<
     },
   }));
 
+  // Found by the shown name, the model's own name or the provider, in capitals
+  // or not.
   const filteredModels = useMemo(() => {
     if (!searchTerm) return models;
     const q = searchTerm.toLowerCase();
@@ -238,8 +262,10 @@ export const ModelPickerSheet = forwardRef<
                         : selectedModel.id,
                   },
                   {
-                    onError: (error) =>
-                      Alert.alert(t("models.preferences.saveDefaultFailed"), error.message),
+                    onError: (error) => {
+                      noteErrorKind("settings", "could not save the default model", error);
+                      Alert.alert(t("models.preferences.saveDefaultFailed"), error.message);
+                    },
                   },
                 )
               }
@@ -532,6 +558,17 @@ function ReasoningRow({
   );
 }
 
+/**
+ * Lists the levels of thinking that a model offers, for the sheet and the
+ * slider.
+ *
+ * A model with levels gets "off" before them if thinking can be switched off,
+ * and "on" if that is its default, which leaves the amount to the model. A
+ * model that can only switch gets "on" and "off". No level is listed twice.
+ *
+ * @param controls - What the model says about its thinking.
+ * @returns The levels, or an empty list if the model has no such choice.
+ */
 export function reasoningOptionsForControls(
   controls: ModelReasoningControls | undefined,
 ): ModelReasoningLevel[] {

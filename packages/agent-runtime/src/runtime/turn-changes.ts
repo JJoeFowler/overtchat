@@ -1,3 +1,4 @@
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { createHash } from "node:crypto";
 import {
   AGENT_TURN_CHANGES_MAX_FILES,
@@ -487,7 +488,10 @@ function parseResult(stdout: string): ScriptResult {
   let value: unknown;
   try {
     value = JSON.parse(stdout) as unknown;
-  } catch {
+  } catch (error) {
+    // The chat only shows no changes for this turn. The text itself could hold
+    // names of files.
+    noteErrorKind("agents", "could not read what a turn has changed", error);
     return { status: "error", reason: "invalid" };
   }
   if (!value || typeof value !== "object") {

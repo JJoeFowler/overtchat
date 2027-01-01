@@ -18,6 +18,7 @@ import {
 import { useUpdatePersonalization } from "@/lib/queries/personalization";
 import { useTheme } from "@/lib/theme";
 import { toastSuccess } from "@/lib/toast";
+import { noteErrorKind } from "@/lib/noteFailures";
 import {
   PersonalizationDivider,
   PersonalizationSection,
@@ -58,6 +59,7 @@ export function PersonalizationProfile({
       });
       toastSuccess(t("personalization.profile.savedToast"));
     } catch (cause) {
+      noteErrorKind("personalization", "could not save the profile", cause);
       setError(
         cause instanceof Error
           ? cause.message

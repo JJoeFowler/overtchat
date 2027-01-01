@@ -4,19 +4,31 @@ import { router, type ErrorBoundaryProps } from "expo-router";
 import { useEffect } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { noteErrorKind } from "@/lib/noteFailures";
 import { useTheme } from "@/lib/theme";
 
 /**
  * Exported as `ErrorBoundary` from layouts so a rendering error replaces one
  * navigator with a recoverable screen instead of terminating the app.
+ *
+ * It reports the error, shows its message, and offers to draw the screen again.
+ * If there is a screen before this one, it also offers to go back, and then
+ * draws again there, since the boundary would otherwise keep showing the error.
+ *
+ * @param error - What was thrown while drawing. Its message is shown, but goes
+ *   into the notes only when full errors are on.
+ * @param retry - Draws the navigator again.
  */
 export function RouteErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   const { colors, radii, fonts } = useTheme();
   const { t } = useTranslation();
 
-  // The boundary stops the error before Sentry's global handler sees it.
+  // The boundary stops the error before Sentry's global handler sees it, and
+  // before the app's own notes would. So both are told here, once for each
+  // error and not once for each drawing.
   useEffect(() => {
     Sentry.captureException(error);
+    noteErrorKind("screen", "a screen could not be drawn", error);
   }, [error]);
 
   return (

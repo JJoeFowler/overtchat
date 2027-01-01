@@ -8,6 +8,7 @@ import {
   type SearchFilesMatch,
   type SearchFilesOutput,
 } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { getUpload } from "@/lib/db/uploads";
 import {
   findChatFile,
@@ -29,12 +30,45 @@ export const FILE_TOOL_ORDER = Object.freeze([
   SEARCH_FILES_TOOL_NAME,
 ] as const);
 
+/** The most excerpts that one search returns. */
 const MAX_SEARCH_RESULTS = 10;
 
 /**
- * Tools that read the extracted text of documents attached to this
- * conversation. Only uploads referenced by the conversation and owned by the
- * user are reachable; results store character ranges, not text.
+ * Makes the tools that read the extracted text of documents attached to this
+ * conversation. Only uploads that are in `files` and belong to the person can
+ * be reached.
+ *
+ * - `read_file` returns a piece of one document. It starts at the offset, which
+ *   is moved so that no character is cut in two, and has at most `chunkTokens`
+ *   tokens, ending at a break between lines or words if one is near. If not
+ *   even one character fits, it takes 1,000, so that reading always gets on.
+ *   The result names the next offset while more text follows. An offset past
+ *   the end is an error.
+ * - `search_files` looks for the whole query first, without regard to case and
+ *   to the kind of spaces. If it is nowhere, and it has at least two words, it
+ *   looks for passages with most of them, best first. It returns up to 10
+ *   excerpts with their offsets, and how many matches there were.
+ *
+ * `read_file` stores only the range it read. The text is put in when the result
+ * is sent to a model, in `toModelOutput`. That keeps the stored chat small, and
+ * once the upload is deleted, the model gets an error in place of the text.
+ * `search_files` does store its excerpts, the match with about 120 characters
+ * on each side. They stay in the chat after the file is deleted.
+ *
+ * A search over all documents goes on when one of them can't be read, and the
+ * failure is noted in the log. The model isn't told, because the other matches
+ * are still right. If it asked for exactly that file, it gets the error.
+ *
+ * A long chat can contain many reads of the same document, so each upload is
+ * loaded once per request.
+ *
+ * @param userId - The person whose uploads may be read.
+ * @param files - The conversation's files with the names the model knows.
+ * @param chunkTokens - How many tokens one read may return.
+ * @returns Both tools under their names. Their errors are written for the
+ *   model, so that it can correct itself: for an unknown name they list the
+ *   documents that there are, and an image, a deleted file and a file without
+ *   text each have their own.
  */
 export function createFileTools({
   userId,
@@ -191,6 +225,7 @@ export function createFileTools({
           try {
             documents.push({ file, text: (await documentText(file)).text });
           } catch (error) {
+            noteErrorKind("uploads", "reading an attached file for a search failed", error);
             // A single unavailable file must not hide matches in the others.
             if (reference) throw error;
           }

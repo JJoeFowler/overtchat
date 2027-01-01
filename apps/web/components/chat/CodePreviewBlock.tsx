@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Code, Copy, Download, Expand, Loader2, Play, X } from "lucide-react";
 import { writeText } from "clipboard-polyfill";
 import { CodeBlock, type CustomRendererProps } from "streamdown";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import {
@@ -15,8 +16,36 @@ import {
 } from "@/lib/chat/code-preview";
 import { DiagramViewport } from "./DiagramViewport";
 
+/** A decoded drawing, with the text it was made from. */
 type SvgImage = { url: string; width: number; height: number; source: string };
 
+/**
+ * Shows a reply's HTML or SVG code as what it draws, with buttons for the
+ * source, copying, saving and full screen.
+ *
+ * @remarks
+ * **SVG** is drawn while it is still being written. It's loaded as an image,
+ * which never runs the scripts inside. Each new piece starts a new image, one
+ * frame later, so that several pieces in one frame load only once. The last
+ * good image stays until the next one is ready, as long as the code still
+ * starts with its text, so the drawing doesn't flicker.
+ *
+ * **HTML** can contain scripts, so it's shown only after a click, only once
+ * it's complete, and in a frame without access to this page.
+ *
+ * Code that is too long isn't drawn at all. A drawing that can't be decoded is
+ * noted and shown only once it's finished, because errors are expected before
+ * that. One without a size shows an error at once and isn't noted. An error is
+ * kept with its source, so that it disappears as soon as the code changes.
+ *
+ * Each image has an address in the browser's memory that must be given back. A
+ * new image and the end of the block release the one that was shown, and an
+ * attempt that was never shown releases its own.
+ *
+ * @param props.code - The code so far.
+ * @param props.language - `svg`; anything else is treated as HTML.
+ * @param props.isIncomplete - Whether the reply is still being written.
+ */
 export function CodePreviewBlock({
   code,
   language,
@@ -88,6 +117,7 @@ export function CodePreviewBlock({
     const frame = requestAnimationFrame(() => {
       void loadImage().catch((reason: unknown) => {
         if (!cancelled && !isIncomplete) {
+          noteErrorKind("chat", "showing a code preview failed", reason);
           setFailure({
             source: code,
             error:
@@ -157,7 +187,10 @@ export function CodePreviewBlock({
               onClick={() => {
                 void writeText(code)
                   .then(() => toast.success(t("chat.codePreview.sourceCopied", { format: label })))
-                  .catch(() => toast.error(t("chat.codePreview.copySourceFailed")));
+                  .catch((error) => {
+                    noteErrorKind("clipboard", "copying failed", error);
+                    toast.error(t("chat.codePreview.copySourceFailed"));
+                  });
               }}
             >
               <Copy />

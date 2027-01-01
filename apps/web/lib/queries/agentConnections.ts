@@ -32,6 +32,7 @@ import {
   isAgentSessionDirectoryEntry,
   isAgentWorkspaceGitStatus,
 } from "@overtchat/agent-bridge";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { agentConnectionKeys, agentWorkspaceKeys } from "@/lib/queries/keys";
 import {
   agentWorkspaceGitWatchKey,
@@ -82,6 +83,27 @@ export function useAgentConnections() {
   });
 }
 
+/**
+ * Keeps the list of coding agent sessions up to date while the page is open,
+ * over one connection on which the server sends what changed.
+ *
+ * - `snapshot` and `update`: The state of all sessions or of one. Both go into
+ *   the list that `useAgentConnections` loaded.
+ * - `git`: Whether a folder's changes are being watched, and what they are.
+ * - `notification`: An alert for this page. It is passed on to whoever listens,
+ *   and so is the news that the connection is open.
+ *
+ * It connects again when a session is added or removed or other folders are
+ * watched. Without either there is no connection. After an interruption no
+ * folder counts as watched until the server says so again, because changes may
+ * have been missed.
+ *
+ * A message that isn't JSON is noted in the log and skipped. One in another
+ * form is skipped without a note.
+ *
+ * @param connections - The list as it is now. Only the sessions' IDs matter
+ *   here.
+ */
 export function useAgentConnectionSessionDirectory(
   connections: AgentConnectionListItem[],
 ) {
@@ -112,7 +134,8 @@ export function useAgentConnectionSessionDirectory(
     const parseEvent = (event: Event): unknown => {
       try {
         return JSON.parse((event as MessageEvent<string>).data);
-      } catch {
+      } catch (error) {
+        noteErrorKind("agents", "a message from the server could not be read", error);
         return null;
       }
     };

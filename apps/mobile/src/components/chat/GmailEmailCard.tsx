@@ -14,6 +14,7 @@ import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { GmailLogo } from "@/components/GmailLogo";
 import { useSaveGmailEmail, useSendGmailEmail } from "@/lib/queries/gmail-emails";
 import { useTheme } from "@/lib/theme";
+import { noteLinkFailed } from "@/lib/noteFailures";
 
 /** A body longer than this starts folded. */
 const FOLDED_LINES = 4;
@@ -21,9 +22,17 @@ const FOLDED_CHARS = 240;
 
 /**
  * An email a model wrote: what it says, who it goes to, and the only way it
- * gets sent unless the user let models send, which is pressing Send. Until
- * then it is only in the chat, unless the user saves it in Gmail to edit it
- * there. One that is in Gmail opens there.
+ * gets sent unless the user let models send, which is pressing Send. Until then
+ * it is only in the chat, unless the user saves it in Gmail to edit it there.
+ * One that is in Gmail opens there.
+ *
+ * What this app did with the email since is kept outside the card and laid over
+ * the tool's result, because the list throws cards away when they leave the
+ * screen. Only one of saving and sending runs at a time, and starting one
+ * clears the other's error. If Gmail can't be opened, that is noted without its
+ * address.
+ *
+ * @param part - The tool call with the email.
  */
 export function GmailEmailCard({
   part,
@@ -83,7 +92,7 @@ export function GmailEmailCard({
           href ? (sent ? t("chat.steps.openInGmail") : t("chat.steps.openDraftsInGmail")) : undefined
         }
         onPress={() => {
-          if (href) Linking.openURL(href).catch(() => {});
+          if (href) Linking.openURL(href).catch(noteLinkFailed("mail"));
         }}
         style={({ pressed }) => [styles.header, { opacity: pressed ? 0.7 : 1 }]}
       >

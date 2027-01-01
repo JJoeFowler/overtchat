@@ -3,6 +3,7 @@
 import { Server } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { getErrorMessage } from "@/lib/errors";
@@ -17,17 +18,31 @@ import {
   SettingsSection,
 } from "../SettingsRows";
 
+/**
+ * The MCP servers that the administrator offers, with a switch for whether they
+ * are on in this person's chats. It's a preference and changes nothing for
+ * others; a single chat can differ from it.
+ *
+ * @remarks
+ * Only the switch that was used is off while it saves. It shows what the server
+ * says, so after a failure it still stands where it was.
+ */
 export function AvailableMcpServersPanel() {
   const { t } = useTranslation();
   const { data: servers = [], isPending, error } = useAvailableMcpServers();
   const setPreference = useSetMcpServerPreference();
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
+  /**
+   * Saves the preference for one server. A failure is noted with the server's
+   * id, not its name, and shown.
+   */
   async function toggle(server: AvailableMcpServer, enabled: boolean) {
     setTogglingId(server.id);
     try {
       await setPreference.mutateAsync({ id: server.id, enabled });
     } catch (error) {
+      noteErrorKind("mcp", "turning a server on or off failed", error, { serverId: server.id });
       toast.error({
         title: enabled
           ? t("tools.mcp.available.enableErrorTitle")

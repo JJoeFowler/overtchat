@@ -1,3 +1,9 @@
+/**
+ * One coding-agent session: GET opens it or reads older messages, POST sends it
+ * a command.
+ */
+
+import { noteConnectorError } from "@/lib/agents/connector/note";
 import { auth } from "@/lib/auth/server";
 import {
   connectionErrorMessage,
@@ -29,6 +35,10 @@ import {
 } from "@/lib/db/agentConnections";
 import { isAgentProviderId } from "@overtchat/agent-bridge";
 
+/**
+ * Seconds this route may run. Starting an agent and running a command can both
+ * take minutes.
+ */
 export const maxDuration = 300;
 
 async function authorize(
@@ -54,6 +64,33 @@ async function authorize(
   return { owned };
 }
 
+/**
+ * Opens a session, or reads a page of its older messages when the query has
+ * `before`.
+ *
+ * `authorize` comes first and answers 401, 403 or 404.
+ *
+ * With `before`, a cursor of 1 to 2,048 characters (else 400), the connector is
+ * asked for the page that ends there. The page must belong to this session and
+ * to this cursor, or it counts as a failure: a client that joined a wrong page
+ * to its history would show a mixed conversation.
+ *
+ * Without it, the connector opens the session. `after` is the last position the
+ * client knows; a connector that can will then send only what is newer, as
+ * `sync`. An older connector sends a whole `snapshot` instead. `state=1` says
+ * that the client understands state events. Whatever comes back is checked for
+ * its form and for the session's id, and an answer with neither part is an
+ * error.
+ *
+ * Failures are noted in the log with the session's id. They are answered as
+ * 400, except when another process of the agent holds the session: that is a
+ * 423, which clients don't retry.
+ *
+ * @param req - The request; only its headers and query are read.
+ * @param params - The session's id from the address.
+ * @returns 200 with a history page, `{ sync }` or `{ snapshot }`, or one of the
+ *   errors above.
+ */
 export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -123,6 +160,7 @@ export async function GET(
       throw new Error("The Host Connector omitted its session sync.");
     return Response.json(sync ? { sync } : { snapshot: result.snapshot });
   } catch (error) {
+    noteConnectorError("opening a session failed", error, { sessionId: id });
     const message = connectionErrorMessage(
       error,
       isAgentProviderId(authorized.owned.connection.provider)
@@ -138,6 +176,38 @@ export async function GET(
   }
 }
 
+/**
+ * Sends one command to a session and saves what it changed.
+ *
+ * After `authorize` (401, 403, 404) and the check of the body (400), it depends
+ * on the command:
+ *
+ * - `new_session` starts another session in the same workspace with this one's
+ *   launch settings, and saves it under an id that was made up here.
+ * - `fork_message` returns the connector's result as it is.
+ * - A command after which the agent goes on in another session of its own
+ *   (`sessionChange`) either replaces the agent's session behind this one or
+ *   adds a new row. When it replaces it, the broker learns of it before the
+ *   database does, so that a connection that is following the session asks for
+ *   the right one if it has to reconnect.
+ * - `prompt`, `implement_plan` and `steer_queued_message` move the session's
+ *   time of last use. The first prompt of a session is also saved as its first
+ *   message, with the name of an image standing in when there is no text.
+ * - `set_session_name` saves the name.
+ *
+ * `commandId` is the client's own message id when it sent one, so a command
+ * that is sent twice can be recognized as one.
+ *
+ * A failure is noted in the log with the session's id and the command's type.
+ * The command's content stays out, because it is what the person wrote. The
+ * answer is a 400 with a plain message.
+ *
+ * @param req - The request with the command as JSON.
+ * @param params - The session's id from the address.
+ * @returns 200 with `accepted: true` and what the client needs next, such as
+ *   the id of the session to show, a draft, the queued messages, a notice or
+ *   the usage; or one of the errors above.
+ */
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -264,6 +334,7 @@ export async function POST(
         : {}),
     });
   } catch (error) {
+    noteConnectorError("a session command failed", error, { sessionId: id, command: parsed.data.type });
     return Response.json(
       {
         error: connectionErrorMessage(

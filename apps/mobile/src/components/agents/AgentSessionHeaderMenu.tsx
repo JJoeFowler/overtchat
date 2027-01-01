@@ -7,6 +7,7 @@ import * as Clipboard from "expo-clipboard";
 import { useMeasuredPopoverAnchor } from "@/components/ui/useMeasuredPopoverAnchor";
 import { useTheme } from "@/lib/theme";
 import { toastError, toastSuccess } from "@/lib/toast";
+import { noteErrorKind } from "@/lib/noteFailures";
 import { AgentMenu, type AgentMenuSection } from "./AgentMenu";
 
 export type AgentSessionMenuInput = {
@@ -100,6 +101,15 @@ export function agentSessionMenuSections(
   return [session, workspace];
 }
 
+/**
+ * Copies one detail of a session and says so, as a menu closes at once and
+ * leaves no button that could show it. A failure is noted with the kind of
+ * detail but not its value, since a path can contain a person's name.
+ *
+ * @param value - The text to copy.
+ * @param kind - Which detail it is. It chooses the sentence to show.
+ * @returns A promise that ends when the message is shown. It never throws.
+ */
 export async function copyToClipboard(
   value: string,
   kind: "sessionId" | "workspacePath",
@@ -114,6 +124,7 @@ export async function copyToClipboard(
       ),
     );
   } catch (error) {
+    noteErrorKind("agents", "could not copy a session detail", error, { kind });
     toastError(
       i18n.t(
         kind === "sessionId"

@@ -12,6 +12,7 @@ import {
   type CodeExecutionOutput,
 } from "@overtchat/shared";
 import { i18n } from "@overtchat/shared/i18n";
+import { noteError } from "@overtchat/shared/diagnostics";
 import { formatSize } from "@/lib/chat/attachments";
 import { numberedName, safeFilename, type ChatFile } from "@/lib/chat/chat-files";
 import { createUpload, getUpload, readFetchedImage, uploadPath } from "@/lib/db/uploads";
@@ -144,7 +145,10 @@ export function createCodeExecutionTools({
         omitted.push(file.name);
         continue;
       }
-      const bytes = await fsp.readFile(uploadPath(file.uploadId)).catch(() => null);
+      const bytes = await fsp.readFile(uploadPath(file.uploadId)).catch((error) => {
+        noteError("sandbox", "reading a stored file for the sandbox failed", error, { id: file.uploadId });
+        return null;
+      });
       if (!bytes) continue;
       remaining -= bytes.byteLength;
       selected.push({ name: file.name, data: bytes.toString("base64") });

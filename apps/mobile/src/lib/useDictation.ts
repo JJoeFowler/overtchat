@@ -6,6 +6,7 @@ import {
   type SpeechErrorCode,
 } from "@overtchat/shared";
 import { i18n } from "@overtchat/shared/i18n";
+import { note, noteError } from "@overtchat/shared/diagnostics";
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
@@ -15,6 +16,7 @@ import {
 import { File as FsFile } from "expo-file-system";
 import { useCallback, useState } from "react";
 import { authFetch, getApiBase } from "@/lib/api";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 export type DictationStatus = "idle" | "recording" | "transcribing";
 
@@ -32,7 +34,10 @@ export function useDictation(onResult: (text: string) => void) {
 
   const start = useCallback(async () => {
     setError(null);
-    const perm = await requestRecordingPermissionsAsync().catch(() => null);
+    const perm = await requestRecordingPermissionsAsync().catch((error) => {
+      noteError("dictation", "could not ask for the microphone", error);
+      return null;
+    });
     if (!perm?.granted) {
       setError({ kind: "permission" });
       return;
@@ -47,10 +52,11 @@ export function useDictation(onResult: (text: string) => void) {
       recorder.record();
       setStatus("recording");
     } catch (e) {
+      noteError("dictation", "could not start recording", e);
       await setAudioModeAsync({
         playsInSilentMode: true,
         allowsRecording: false,
-      }).catch(() => {});
+      }).catch((error) => noteError("dictation", "could not set the sound back", error));
       setError({
         kind: "other",
         message: getErrorMessage(
@@ -66,16 +72,18 @@ export function useDictation(onResult: (text: string) => void) {
     if (status !== "recording") return;
     try {
       await recorder.stop();
-    } catch {
+    } catch (e) {
+      noteError("dictation", "could not stop recording", e);
       // ignore — fall through to upload using whatever uri exists
     }
     await setAudioModeAsync({
       playsInSilentMode: true,
       allowsRecording: false,
-    }).catch(() => {});
+    }).catch((e) => noteError("dictation", "could not set the sound back", e));
 
     const uri = recorder.uri;
     if (!uri) {
+      note("dictation", "there was no recording");
       setStatus("idle");
       return;
     }
@@ -108,7 +116,10 @@ export function useDictation(onResult: (text: string) => void) {
         return;
       }
 
-      const j = (await res.json().catch(() => null)) as {
+      const j = (await res.json().catch((e) => {
+        noteErrorKind("dictation", "could not read the answer", e);
+        return null;
+      })) as {
         text?: unknown;
       } | null;
       if (typeof j?.text !== "string") {
@@ -122,6 +133,7 @@ export function useDictation(onResult: (text: string) => void) {
       if (out) onResult(out);
       else setError({ kind: "empty" });
     } catch (e) {
+      noteErrorKind("dictation", "could not send the recording", e);
       setError({
         kind: "other",
         message: getErrorMessage(
@@ -133,7 +145,8 @@ export function useDictation(onResult: (text: string) => void) {
       setStatus("idle");
       try {
         if (uri) new FsFile(uri).delete();
-      } catch {
+      } catch (e) {
+        noteErrorKind("dictation", "could not remove the recording", e);
         // best-effort cleanup
       }
     }

@@ -20,6 +20,8 @@ import {
   User,
   UserRound,
 } from "lucide-react";
+import { note } from "@overtchat/shared/diagnostics";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ProfileAvatar } from "@/components/ProfileAvatar";
 import { MobileAppDialog } from "@/components/MobileAppDialog";
@@ -45,6 +47,28 @@ const UPDATE_COMMANDS = {
   compose: "docker compose pull && docker compose up -d",
 } as const;
 
+/**
+ * The account button at the bottom of the sidebar, its menu, and the update
+ * buttons beside it.
+ *
+ * @remarks
+ * The menu leads to the profile, the settings, the dialog for the phone app,
+ * the administration pages (administrators only), the release notes and the
+ * privacy page, and signs out. While the session is loading, a neutral icon and
+ * "loading" stand in for the name.
+ *
+ * Two kinds of update appear here. A new server version is looked up only for
+ * administrators, since only they can install it; opening the menu asks again
+ * when the last answer is stale. The desktop app also updates itself, through
+ * DesktopUpdateAction, which gets a way to open the server's dialog because an
+ * app update can be blocked until the server is updated. The version line at
+ * the bottom shows the desktop app's own version there, with the server's in
+ * the tooltip, and otherwise the version of this page.
+ *
+ * State kept here: whether the server's update dialog is open, and the address
+ * the phone dialog should show (null means closed). Both dialogs are drawn
+ * outside the menu's popup, so that they stay open when the menu closes.
+ */
 export function AccountMenu() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -71,10 +95,24 @@ export function AccountMenu() {
     if (open && isAdmin && isStale) void refetch();
   }
 
+  /**
+   * Signs out and goes to the sign-in page.
+   *
+   * A refusal arrives as `error` in the answer, and a lost connection as a
+   * thrown error; both show a message and leave the person signed in. After a
+   * success the order matters: the person's unsent drafts are removed while
+   * their id is still known, then the cached account data is cleared, then the
+   * sign-out is remembered so that the sign-in page does not sign in again on
+   * its own, and only then the page changes.
+   *
+   * Both are noted in the error log under different names, a refusal only with
+   * its status.
+   */
   async function logOut() {
     try {
       const { error } = await authClient.signOut();
       if (error) {
+        note("auth", "signing out was refused", { status: error.status });
         toast.error({
           title: t("app.accountMenu.logOutErrorTitle"),
           description: getErrorMessage(error, t("app.accountMenu.logOutErrorFallback")),
@@ -86,6 +124,7 @@ export function AccountMenu() {
       rememberSignedOut();
       await navigate({ to: "/login", replace: true });
     } catch (err) {
+      noteErrorKind("auth", "signing out failed", err);
       toast.error({
         title: t("app.accountMenu.logOutErrorTitle"),
         description: getErrorMessage(err, t("app.accountMenu.logOutErrorFallback")),
@@ -288,6 +327,20 @@ export function AccountMenu() {
   );
 }
 
+/**
+ * Tells an administrator how to update the server, with a command to copy.
+ *
+ * @remarks
+ * The app can't update its own server, so the dialog only shows the command
+ * that fits how the server was installed. The "copied" check mark stays until
+ * the dialog closes, because closing resets it for the next opening.
+ *
+ * @param props.open - Whether the dialog shows; the parent owns this.
+ * @param props.version - The new server version, named in the text.
+ * @param props.method - How the server was installed: `overtchat` for the
+ *   installer's own command, `compose` for Docker Compose.
+ * @param props.onOpenChange - Called when the person closes the dialog.
+ */
 function AppUpdateDialog({
   open,
   version,
@@ -308,11 +361,18 @@ function AppUpdateDialog({
     onOpenChange(next);
   }
 
+  /**
+   * Copies the update command. The browser can refuse, for example on a page
+   * without HTTPS, where `navigator.clipboard` doesn't exist; then a message
+   * says so, the failure is noted, and the command stays on screen to be
+   * selected by hand.
+   */
   async function copyUpdateCommand() {
     try {
       await navigator.clipboard.writeText(command);
       setCopied(true);
     } catch (error) {
+      noteErrorKind("clipboard", "copying failed", error);
       toast.error({
         title: t("app.accountMenu.updateDialog.copyErrorTitle"),
         description: getErrorMessage(error, t("app.accountMenu.updateDialog.copyErrorFallback")),

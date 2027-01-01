@@ -3,6 +3,9 @@ import { once } from "node:events";
 import { WebSocket } from "ws";
 import { TERMINAL_MAX_BUFFER_BYTES, TERMINAL_SOCKET_PATH, TERMINAL_STREAM_PROTOCOL, type AgentDaemonWorkspaceDescriptor } from "@overtchat/agent-bridge";
 import { TerminalRelay } from "./relay";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -35,6 +38,97 @@ async function harness() {
   };
   return { host, viewer, grant, relay, url };
 }
+
+/** The server's own end of the only viewer: its socket, and what checks its access. */
+const serverView = (relay: TerminalRelay) =>
+  [...(Reflect.get(relay, "views") as Map<string, { socket: WebSocket }>).values()][0].socket;
+
+/**
+ * A terminal that goes away shows only "disconnected". Each way has to leave a
+ * note of its own, or nobody can tell a lost network from an ended sign-in.
+ */
+describe("what the terminal relay notes", () => {
+  /** Catches: a wrong or old sign-in of a connector that tries for ever without a word. */
+  it("notes who was refused, without the ticket", async () => {
+    const { host, viewer, url } = await harness();
+    const invalid = new WebSocket(`${url}?role=connector`, TERMINAL_STREAM_PROTOCOL);
+    await expect(once(invalid, "open")).rejects.toThrow("401");
+    expectNote(notes, "agents", "a terminal connection was refused", { role: "connector" });
+    await host("host-a");
+    await expect(once(viewer("private-ticket"), "open")).rejects.toThrow("401");
+    expectNote(notes, "agents", "a terminal connection was refused", { role: "viewer" });
+    expect(JSON.stringify(notes)).not.toContain("private-ticket");
+  });
+
+  /** Catches: notes for every closed tab, which would hide the real ones. */
+  it("notes a broken connection, and not one that was closed", async () => {
+    const { host, viewer, relay } = await harness();
+    await host("host-a");
+    const left = viewer();
+    await once(left, "open");
+    let gone = once(serverView(relay), "close");
+    left.close(1000);
+    await gone;
+    expect(notes).toEqual([]);
+
+    const lost = viewer();
+    await once(lost, "open");
+    gone = once(serverView(relay), "close");
+    lost.terminate();
+    await gone;
+    expectNote(notes, "agents", "a terminal connection broke", { role: "viewer", code: 1006 });
+    expect(notes).toHaveLength(1);
+  });
+
+  /** The relay then ends the connection. Catches: a note without the cause, or with the error's words. */
+  it("notes an error of the socket by its code", async () => {
+    const { host, viewer, relay } = await harness();
+    await host("host-a");
+    await once(viewer(), "open");
+    const socket = serverView(relay);
+    const gone = once(socket, "close").catch(() => {});
+    socket.emit("error", Object.assign(new Error("private words"), { code: "ECONNRESET" }));
+    await gone;
+    await vi.waitFor(() => expectNote(notes, "agents", "a terminal connection broke", { role: "viewer", code: 1006, why: "socket error ECONNRESET" }));
+    expect(JSON.stringify(notes)).not.toContain("private words");
+  });
+
+  /**
+   * Both close with the same code, so only the reason tells them apart.
+   *
+   * The checks run on a timer of 15 seconds. The timer is caught when it is
+   * made, and run by hand, because real sockets don't work with a false clock.
+   */
+  it.each([
+    ["an access that ended", async () => false, "access expired"],
+    ["an access it could not check", async () => { throw new Error("private words"); }, "access not checked"],
+  ])("notes %s", async (_name, later, why) => {
+    const { host, relay, url } = await harness();
+    await host("host-a");
+    const timers = vi.spyOn(globalThis, "setInterval");
+    const authorize = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(true).mockImplementation(later);
+    const ticket = relay.issue({ connectorId: "host-a", workspace, size: { cols: 80, rows: 24 }, origin: "https://app.test", authorize });
+    const view = new WebSocket(url, [TERMINAL_STREAM_PROTOCOL, `ticket.${ticket}`], { origin: "https://app.test" });
+    cleanups.push(() => view.terminate());
+    await once(view, "open");
+    const closed = once(view, "close");
+    const check = timers.mock.calls.find(([, delay]) => delay === 15_000)![0] as () => void;
+    check();
+    expect((await closed)[0]).toBe(1008);
+    await vi.waitFor(() => expectNote(notes, "agents", "a terminal connection broke", { role: "viewer", code: 1008, why }));
+    if (why === "access not checked") expectNote(notes, "agents", "checking the access to a terminal failed", { role: "viewer", error: "Error" });
+    expect(JSON.stringify(notes)).not.toContain("private words");
+  });
+
+  /** Catches: an error after the start that only the console shows. */
+  it("notes an error of the relay's own server", async () => {
+    const { relay } = await harness();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    (Reflect.get(relay, "server") as import("node:http").Server).emit("error", Object.assign(new Error("private words"), { code: "EMFILE" }));
+    expectNote(notes, "agents", "the terminal relay had an error", { error: "Error", code: "EMFILE" });
+    expect(JSON.stringify(notes)).not.toContain("private words");
+  });
+});
 
 describe("terminal relay isolation", () => {
   it("rejects missing host credentials and expired tickets", async () => {

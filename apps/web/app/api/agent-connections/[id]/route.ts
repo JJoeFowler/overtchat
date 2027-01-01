@@ -1,3 +1,9 @@
+/**
+ * One saved connection to a coding agent: POST tests it again, DELETE removes
+ * it.
+ */
+
+import { noteConnectorError } from "@/lib/agents/connector/note";
 import { auth } from "@/lib/auth/server";
 import {
   deleteAgentConnection,
@@ -9,8 +15,30 @@ import { connectionErrorMessage } from "@/lib/agents/access";
 import { storedConnectionAccessError } from "@/lib/agents/access";
 import { isAgentProviderId } from "@overtchat/agent-bridge";
 
+/**
+ * Seconds this route may run. A probe starts the agent on another machine,
+ * which can take minutes.
+ */
 export const maxDuration = 150;
 
+/**
+ * Tests a saved connection and stores what the test found.
+ *
+ * The access checks come first: signed in (401), administrator (403), and owner
+ * of the connection (404). Then the saved host and connection are turned back
+ * into the same draft that the setup form sends, because the connector knows
+ * only one kind of "probe" request. An SSH host adds its alias.
+ *
+ * On success the detected version and shell mode are saved with the time of the
+ * check, so later requests start the agent in the shell that worked. Nothing is
+ * saved when the probe fails: the failure is noted in the log and answered as
+ * 400 with a message that names the provider. A provider that this version
+ * doesn't know fails the same way, and its message is passed on as it is.
+ *
+ * @param req - The request; its body is ignored.
+ * @param params - The connection's id from the address.
+ * @returns 200 with `{ probe }`, or one of the errors above.
+ */
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -58,6 +86,7 @@ export async function POST(
     );
     return Response.json({ probe });
   } catch (error) {
+    noteConnectorError("testing a saved connection failed", error, { connectionId: id });
     return Response.json(
       {
         error: connectionErrorMessage(
@@ -72,6 +101,21 @@ export async function POST(
   }
 }
 
+/**
+ * Removes a saved connection, after asking its connector to stop the agents
+ * that run for it.
+ *
+ * A failed stop doesn't keep the connection from being removed, since the
+ * machine may be switched off for good. It is only noted in the log, where it
+ * explains an agent that kept running.
+ *
+ * The checks are those of POST.
+ *
+ * @param req - The request; only its headers are read.
+ * @param params - The connection's id from the address.
+ * @returns 204 when the row is gone, 404 when it doesn't exist, belongs to
+ *   somebody else, or disappeared in the meantime.
+ */
 export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -90,7 +134,7 @@ export async function DELETE(
       type: "stop_connection",
       connectionId: id,
     })
-    .catch(() => {});
+    .catch((error) => noteConnectorError("stopping a connection failed", error, { connectionId: id }));
   const deleted = await deleteAgentConnection(id, session.user.id);
   return deleted
     ? new Response(null, { status: 204 })

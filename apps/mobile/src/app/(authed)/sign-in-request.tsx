@@ -16,10 +16,16 @@ import {
 } from "@/lib/queries/signInRequests";
 import { useTheme } from "@/lib/theme";
 import { toastError, toastSuccess } from "@/lib/toast";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 /**
  * Asks whether a sign-in to this account is the user's. They approve it by
  * picking the number the signing-in device shows.
+ *
+ * The request is looked up by the id from the notification. If the other device
+ * asked again since, that one is gone and the newest is shown. A request that
+ * has ended is explained, with a button to close. Showing it is remembered, so
+ * that the app doesn't open the same request a second time.
  */
 export default function SignInRequestScreen() {
   const { colors, radii, fonts } = useTheme();
@@ -40,6 +46,17 @@ export default function SignInRequestScreen() {
     else router.replace("/(authed)/(drawer)/chat");
   }
 
+  /**
+   * Sends the answer and says what came of it: approved, denied, the wrong
+   * number, or too late. All four close the screen, as the request is over with
+   * each.
+   *
+   * If the answer doesn't reach the server, that is noted without the device's
+   * name, and the screen stays for another try. The list of requests is read
+   * again in every case.
+   *
+   * @param decision - The chosen number, or a refusal.
+   */
   async function answer(decision: SignInDecision) {
     if (!request || answering) return;
     setAnswering(true);
@@ -63,6 +80,7 @@ export default function SignInRequestScreen() {
       }
       close();
     } catch (error) {
+      noteErrorKind("sign-in", "could not answer a sign-in request", error);
       toastError(t("auth.signInRequest.toast.errorTitle"), error);
     } finally {
       setAnswering(false);

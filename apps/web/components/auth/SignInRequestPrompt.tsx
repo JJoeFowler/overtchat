@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShieldQuestion } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SignInDecision, SignInRequest } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import {
@@ -39,6 +40,20 @@ export function SignInRequestPrompt() {
     setDismissed((current) => new Set(current).add(id));
   }
 
+  /**
+   * Sends the person's decision about a sign-in on another device, and says
+   * what came of it.
+   *
+   * There are four answers: approved, a wrong number (which ends the request,
+   * so that nobody can try all three), denied, and expired. All four hide the
+   * request. A call that fails doesn't, so that the person can answer again;
+   * the failure is noted without details about the other device. The list is
+   * fetched again either way, since the server knows best which requests are
+   * still open.
+   *
+   * @param target - The request to answer.
+   * @param decision - A denial, or an approval with the chosen number.
+   */
   async function answer(target: SignInRequest, decision: SignInDecision) {
     setAnswering(true);
     try {
@@ -62,7 +77,8 @@ export function SignInRequestPrompt() {
       } else {
         toast.error({ title: t("auth.signInRequest.toast.expiredTitle") });
       }
-    } catch {
+    } catch (error) {
+      noteErrorKind("auth", "answering a sign-in request failed", error);
       toast.error({
         title: t("auth.signInRequest.toast.errorTitle"),
         description: t("auth.signInRequest.toast.errorDescription"),

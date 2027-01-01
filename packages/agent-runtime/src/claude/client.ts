@@ -32,6 +32,7 @@ import {
   parseClaudeModels,
   readClaudeSettingsModels,
 } from "@overtchat/agent-runtime/claude/models";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { spawnClaudeOnHost } from "@overtchat/agent-runtime/claude/process";
 import {
   readClaudeSessionForResume,
@@ -717,7 +718,9 @@ export class ClaudeRuntimeClient implements AgentRuntimeClient {
     const always = response.value === "Allow always";
     if (pending.toolName === "ExitPlanMode") {
       this.modeId = "acceptEdits";
-      void this.sdkQuery.setPermissionMode("acceptEdits").catch(() => {});
+      void this.sdkQuery.setPermissionMode("acceptEdits").catch((error) =>
+        // The chat shows the new mode all the same, and then asks for every edit.
+        noteErrorKind("agents", "changing the coding agent's mode failed", error, { provider: "claude" }));
       this.emitConfig();
     }
     pending.resolve({

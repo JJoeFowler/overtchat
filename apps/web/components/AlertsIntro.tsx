@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bell } from "lucide-react";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import {
   AGENT_ALERT_SOUND_KEY,
@@ -18,14 +19,26 @@ import { useLocalStorage } from "@/lib/useLocalStorage";
 /** Set once this device has answered the offer, either way. */
 export const AGENT_ALERT_INTRO_KEY = "overtchat:agent-alert-intro";
 
-/** Whether this device has ever set an alert choice, in Settings or here. */
+/**
+ * Whether this device has never had an alert choice set, in Settings or in the
+ * offer below.
+ *
+ * Both keys must be absent. A stored "off" is a choice too, so the values don't
+ * matter, only whether they exist.
+ *
+ * @returns True only when storage could be read and holds neither key. If
+ *   storage can't be read, the failure is noted and the answer is false, which
+ *   hides the offer, because it isn't known whether the person has already
+ *   answered it.
+ */
 function alertsNeverChosen(): boolean {
   try {
     return (
       localStorage.getItem(AGENT_ALERT_SOUND_KEY) === null &&
       localStorage.getItem(AGENT_ALERT_SYSTEM_KEY) === null
     );
-  } catch {
+  } catch (error) {
+    noteErrorKind("storage", "reading the browser's storage failed", error, { used: "alerts" });
     return false;
   }
 }

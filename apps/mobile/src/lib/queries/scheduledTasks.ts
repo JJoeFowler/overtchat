@@ -21,6 +21,7 @@ import { useEffect, useRef } from "react";
 import { authFetch, getApiBase } from "@/lib/api";
 import { useCapabilities } from "@/lib/queries/capabilities";
 import { queryKeys } from "@/lib/queries/keys";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 /** How often an open app asks whether a run started or finished. */
 const ACTIVITY_POLL_MS = 30_000;
@@ -183,8 +184,12 @@ export async function markScheduledRunsSeen(
 }
 
 /**
- * Marks a chat's scheduled results as read while it is the chat on screen.
- * `watching` is false when another screen covers it or the app is away.
+ * Marks a chat's scheduled results as read while it is the chat on screen,
+ * whenever the list of runs has an unread one for it. If the server can't be
+ * told, that is noted, and the list goes on showing them as unread.
+ *
+ * @param chatId - The chat on the screen.
+ * @param watching - False when another screen covers it or the app is away.
  */
 export function useReadScheduledResults(chatId: string, watching: boolean) {
   const client = useQueryClient();
@@ -192,6 +197,8 @@ export function useReadScheduledResults(chatId: string, watching: boolean) {
   const unread = watching && unreadRunChatIds(runs).has(chatId);
   useEffect(() => {
     if (!unread) return;
-    void markScheduledRunsSeen(client, chatId).catch(() => undefined);
+    void markScheduledRunsSeen(client, chatId).catch((error) =>
+      noteErrorKind("chat", "could not mark scheduled results as read", error),
+    );
   }, [chatId, client, unread]);
 }

@@ -3,6 +3,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useSpeech } from "./useSpeech";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 let root: Root;
 let speech: ReturnType<typeof useSpeech>;
@@ -74,5 +77,8 @@ it("retries the same message after an outage", async () => {
   });
   expect(JSON.parse(fetch.mock.calls[1]?.[1]?.body as string)).toEqual({
     text: "Hello",
+  });
+  expectNote(notes, "speech", "reading aloud failed", {
+    error: "ApiError", code: "speech_unreachable", status: 502,
   });
 });

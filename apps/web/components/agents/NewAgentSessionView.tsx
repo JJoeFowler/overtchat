@@ -1,5 +1,6 @@
 "use client";
 
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { ErrorNotice } from "@/components/ui/error-notice";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
@@ -50,6 +51,30 @@ import { AgentComposer, type AgentComposerHandle } from "./AgentComposer";
 import { AgentSetupPicker } from "./AgentSetupPicker";
 import { agentImageDropLabels } from "@/lib/agents/imageDrop";
 
+/**
+ * The page that starts a session: choose the workspace, the agent and its
+ * settings, and write the first message. The session is created only when that
+ * message is sent, so looking around leaves nothing behind.
+ *
+ * @remarks
+ * **With `forkId`,** the page continues an earlier conversation. The history
+ * was put into session storage by the page that forked it. It's read after the
+ * first drawing, since the first drawing must not depend on the browser's
+ * storage. It's checked like any foreign data: missing, empty, too long or
+ * misshapen counts as an error, and then nothing can be sent, because the
+ * message would reach an agent without its history. The person can also remove
+ * the history.
+ *
+ * **The model, thinking level and mode** come from these sources, in this
+ * order: what was chosen here, what the forked session used, if the history
+ * says so, what was used last with this agent, and the agent's own defaults.
+ * `resolveAgentSessionDraftSelection` puts them together and drops what the
+ * agent doesn't offer. The catalog comes from the agent and can take a while,
+ * so typing works right away and only sending waits.
+ *
+ * The composer owns the text. This page owns the choices, the history and the
+ * sending.
+ */
 export function NewAgentSessionView({
   provider,
   workspaceId,
@@ -124,7 +149,8 @@ export function NewAgentSessionView({
           setModeId(config.modeId ?? "");
         }
         setForkError(false);
-      } catch {
+      } catch (error) {
+        noteErrorKind("agents", "reading a forked conversation failed", error);
         setForkError(true);
       }
       setForkLoaded(true);
@@ -178,6 +204,33 @@ export function NewAgentSessionView({
     );
   }
 
+  /**
+   * Creates the session, sends the first message, and opens the session.
+   *
+   * @remarks The checks come first. Each says what is missing, except the one
+   *   for the history, whose error the page already shows. The choices are
+   *   saved as this agent's defaults before anything is sent, so that they
+   *   aren't lost with a failure.
+   *
+   * Then the order matters:
+   *
+   * 1. Create the session. If that fails, the page stays and the composer keeps
+   *   the text.
+   * 2. Give a forked session its name before the first message, or the agent
+   *   would take a title from the attached history. This happens only if the
+   *   fork came with a title. A failure is only noted.
+   * 3. Send the message. From here on the session exists, so the page moves to
+   *   it whatever happens, or a second try would create a second session. If
+   *   sending failed, the whole prompt, with the history, is left in session
+   *   storage for the session's composer. Attached images are not kept. The
+   *   failure is noted with the number of images. The stored history of the
+   *   fork is removed at the end, whether or not sending succeeded.
+   *
+   * @param message - The text, without the history, which is added here.
+   * @param images - Images for the message.
+   * @returns True once a session exists, even if its first message failed,
+   *   which tells the composer to clear itself. False when nothing was created.
+   */
   async function submit(
     message: string,
     images: AgentPromptImage[],
@@ -238,6 +291,7 @@ export function NewAgentSessionView({
         launchConfig,
       });
     } catch (cause) {
+      noteErrorKind("agents", "starting a session failed", cause, { workspaceId, provider });
       toast.error({
         title: t("agents.newSession.startFailedTitle", {
           provider: providerMetadata.label,
@@ -257,7 +311,7 @@ export function NewAgentSessionView({
       await sendAgentSessionCommand(sessionId, {
         type: "set_session_name",
         name: forkContext.title,
-      }).catch(() => undefined);
+      }).catch((error) => noteErrorKind("agents", "naming a session failed", error, { sessionId }));
     }
     try {
       await sendAgentSessionCommand(sessionId, {
@@ -267,10 +321,18 @@ export function NewAgentSessionView({
         clientMessageId: generateId(),
       });
     } catch (cause) {
-      window.sessionStorage.setItem(
-        agentSessionDraftRestoreKey(sessionId),
-        prompt,
-      );
+      noteErrorKind("agents", "sending the first message failed", cause, {
+        sessionId, images: images.length,
+      });
+      // A long prompt may not fit; the failure must be shown even then.
+      try {
+        window.sessionStorage.setItem(
+          agentSessionDraftRestoreKey(sessionId),
+          prompt,
+        );
+      } catch (error) {
+        noteErrorKind("storage", "keeping the unsent first message failed", error, { length: prompt.length });
+      }
       toast.error({
         title: t("agents.session.commandFailed", {
           provider: providerMetadata.label,

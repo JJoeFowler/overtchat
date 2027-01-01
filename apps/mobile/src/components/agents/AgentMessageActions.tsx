@@ -3,8 +3,20 @@ import { useTranslation } from "react-i18next";
 import * as Clipboard from "expo-clipboard";
 import { toastError } from "@/lib/toast";
 import type { useSpeech } from "@/lib/useSpeech";
+import { noteErrorKind } from "@/lib/noteFailures";
 import { AgentIconButton } from "./AgentPrimitives";
 
+/**
+ * Copies text and says for 1.2 seconds that it did, so that a button can change
+ * its symbol for that time. The time starts again with every copy.
+ *
+ * The clipboard answers later, when the message may have left the screen.
+ * `mounted` keeps the state from being set then, and the timer is cleared for
+ * the same reason. A failure is noted, without the text, and shown.
+ *
+ * @returns `copied`, and `copy(text, failure)`, where `failure` is the sentence
+ *   to show if it doesn't work.
+ */
 export function useCopied() {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -24,7 +36,10 @@ export function useCopied() {
         clearTimeout(timer.current);
         timer.current = setTimeout(() => setCopied(false), 1200);
       })
-      .catch((error) => toastError(failure, error));
+      .catch((error) => {
+        noteErrorKind("agents", "could not copy a message", error);
+        toastError(failure, error);
+      });
   }
   return { copied, copy };
 }
@@ -54,6 +69,19 @@ export function AgentCopyButton({
   );
 }
 
+/**
+ * Reads one of the agent's messages aloud, or stops it. While the sound is
+ * being made, the same button cancels that. Without any text there is no
+ * button.
+ *
+ * A text of any length can be read, as a long one is read in pieces.
+ *
+ * @param id - The message. It tells which one is being read, as the reader is
+ *   shared by the whole conversation.
+ * @param text - The text to read, as Markdown.
+ * @param speech - The shared reader. Its `play` also stops, when given the id
+ *   that is being read.
+ */
 export function AgentSpeakButton({
   id,
   text,

@@ -14,6 +14,7 @@ import {
 import { authFetch, getApiBase } from "@/lib/api";
 import { deviceCacheOf } from "@/lib/queries/deviceCache";
 import { queryKeys } from "@/lib/queries/keys";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 export type ChatListItem = {
   id: string;
@@ -73,7 +74,9 @@ export function useReadChatReplies(chatId: string, watching: boolean) {
   useEffect(() => {
     if (!unread) return;
     // A look the server missed is reported again with the next list.
-    void markChatSeen(client, chatId).catch(() => undefined);
+    void markChatSeen(client, chatId).catch((error) =>
+      noteErrorKind("chat", "could not mark a chat as read", error),
+    );
   }, [chatId, client, unread]);
 }
 

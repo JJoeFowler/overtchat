@@ -30,9 +30,16 @@ import {
 } from "@/lib/queries/projects";
 import { useTheme } from "@/lib/theme";
 import { toastError, toastSuccess } from "@/lib/toast";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 export type ProjectInstructionsSheetRef = { present: () => void };
 
+/**
+ * The sheet for a project's instructions, which every chat in it gets. Opening
+ * it starts from the saved text, so a draft that was closed without saving is
+ * gone. The text field grows with its content, up to the room that the keyboard
+ * leaves.
+ */
 export const ProjectInstructionsSheet = forwardRef<
   ProjectInstructionsSheetRef,
   { project: ProjectListItem }
@@ -79,6 +86,11 @@ export const ProjectInstructionsSheet = forwardRef<
     height - keyboardHeight - insets.top - 280,
   );
 
+  /**
+   * Saves the text and closes the sheet. A text of only spaces removes the
+   * instructions. If the server refuses, the sheet stays open with the text,
+   * and the failure is noted without it and shown.
+   */
   function save() {
     if (!canSave) return;
     updateMutation.mutate(
@@ -88,7 +100,10 @@ export const ProjectInstructionsSheet = forwardRef<
           toastSuccess(t("projects.instructions.toast.saved"));
           sheetRef.current?.dismiss();
         },
-        onError: (e) => toastError(t("projects.mobile.instructions.saveError"), e),
+        onError: (e) => {
+          noteErrorKind("projects", "could not save the instructions of a project", e);
+          toastError(t("projects.mobile.instructions.saveError"), e);
+        },
       },
     );
   }

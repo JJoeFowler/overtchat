@@ -2,6 +2,7 @@ import "server-only";
 import vm from "node:vm";
 import type { RoutingRule } from "@overtchat/shared";
 import type { ModelRouterConfig } from "@overtchat/shared/admin-settings";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 
 /** One message of the conversation as a router reads it. */
 export interface RouterMessage {
@@ -27,9 +28,22 @@ const patternScript = new vm.Script(
 );
 
 /**
- * The first pattern that matches any message, or -1. Matching runs under a
- * time limit, which a plain `RegExp.test` cannot be given; a turn whose
- * patterns run out of time matches none of them.
+ * The first pattern that matches any message, or -1. Matching runs under a time
+ * limit, which a plain `RegExp.test` cannot be given; a turn whose patterns run
+ * out of time matches none of them.
+ *
+ * Capitals don't matter. A pattern that isn't a valid expression never matches,
+ * and keeps its place so that the numbers stay right. Running out of time is
+ * noted in the log with the number of patterns, without the patterns or the
+ * messages: an administrator would otherwise only see that the wrong model
+ * answers. The server's console gets the whole error.
+ *
+ * The values are taken out of the context afterwards, so that no conversation
+ * stays in memory.
+ *
+ * @param patterns - The expressions in the administrator's order.
+ * @param conversation - All messages, of the person and of the model.
+ * @returns The pattern's position in the list.
  */
 function firstMatchingPattern(
   patterns: readonly string[],
@@ -49,6 +63,7 @@ function firstMatchingPattern(
       timeout: ROUTER_PATTERNS_TIMEOUT_MS,
     }) as number;
   } catch (error) {
+    noteErrorKind("models", "matching a router's patterns failed", error, { patterns: patterns.length });
     console.warn("[model-router] patterns did not finish matching:", error);
     return -1;
   } finally {

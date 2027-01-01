@@ -1,4 +1,5 @@
 import "server-only";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import {
   deleteIntegrationAccount,
   deleteIntegrationAuthorization,
@@ -226,6 +227,23 @@ const refreshes = new Map<string, Promise<string>>();
  * A token the caller can use right now. A grant Google has withdrawn is marked
  * so Settings can ask for a new sign-in, and reported as
  * `IntegrationReconnectError`.
+ *
+ * A stored token is used while it is valid for a little longer than now.
+ * Otherwise it is exchanged for a new one. Several tools may ask at the same
+ * time, and they share one exchange. The new token is stored only if the
+ * sign-in is still the same one, so that somebody who signs in again meanwhile
+ * doesn't get the old one back.
+ *
+ * A failed exchange is noted in the log, since the person often isn't there
+ * when a tool runs. Only `invalid_grant` means that the sign-in is over.
+ * Anything else, such as a Google that can't be reached, leaves it as it is.
+ *
+ * @param userId - The person whose account it is.
+ * @param integrationId - Gmail or the calendar.
+ * @returns The token. It is a secret and must not be logged.
+ * @throws {IntegrationReconnectError} When the person has to sign in again.
+ * @throws {IntegrationError} When nothing is connected, no administrator has
+ *   set up Google access, or the exchange failed.
  */
 export async function getIntegrationAccessToken(
   userId: string,
@@ -273,6 +291,7 @@ export async function getIntegrationAccessToken(
       });
       return tokens.accessToken;
     } catch (error) {
+      noteErrorKind("integrations", "refreshing a sign-in failed", error);
       if (error instanceof IntegrationError && error.code === "invalid_grant") {
         markIntegrationNeedsReconnect(guard);
         throw new IntegrationReconnectError();

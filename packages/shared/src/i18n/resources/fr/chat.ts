@@ -203,6 +203,7 @@ export const chat: Translation["chat"] = {
     handOffToAgent: "Transférer à un agent",
     routedTo: "Réponse de {{model}}",
     handOffFailed: "Impossible de transférer à un agent",
+    handOffTooLong: "Cette discussion est trop longue pour être transmise par votre navigateur.",
     handOffMessageMissing: "Cette réponse n’est plus disponible. Réessayez.",
     handOffNoAgents: "Aucun espace de travail d’agent disponible",
     handOffNoAgentsHint:
@@ -843,6 +844,7 @@ export const chat: Translation["chat"] = {
     unavailableForModel: "Indisponible pour ce modèle",
     cameraPermissionRequired: "Autorisation de la caméra requise",
     photoLibraryPermissionRequired: "Autorisation de la photothèque requise",
+    pickerFailed: "Impossible d’ouvrir l’appareil photo ou vos fichiers",
     openProject: "Ouvrir le projet {{name}}",
     chatError: "Erreur de chat",
     refreshMessagesFailed: "Impossible d’actualiser les messages",

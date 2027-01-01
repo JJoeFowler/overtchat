@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { parseHTML } from "linkedom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { lateReports } from "@/testing/lateReports";
 import type { AgentRuntimeStatus, AgentTurnSummary } from "@overtchat/agent-bridge";
 
 const mocks = vi.hoisted(() => ({
@@ -62,6 +63,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   client.clear();
+  await lateReports();
   vi.unstubAllGlobals();
 });
 

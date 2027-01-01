@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { parseHTML } from "linkedom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { lateReports } from "@/testing/lateReports";
 import { useModelPreferences, useSetDefaultModel } from "./modelPreferences";
 import { queryKeys } from "./keys";
 const request = vi.hoisted(() => vi.fn<typeof fetch>());
@@ -45,6 +46,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   client.clear();
+  await lateReports();
   vi.unstubAllGlobals();
 });
 it("does not let a delayed refresh overwrite a successful default model save", async () => {

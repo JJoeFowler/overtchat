@@ -1,3 +1,4 @@
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomInt } from "node:crypto";
 import type {
@@ -251,7 +252,10 @@ export class MachineLinks {
       done: Promise.resolve(),
     };
     this.links.set(alias, link);
-    link.done = this.keep(alias, link).catch(() => {});
+    // `keep` tries again by itself after every failure it expects. This is one
+    // that it didn't expect, after which nobody would try any more.
+    link.done = this.keep(alias, link).catch((error) =>
+      noteErrorKind("agents", "the link to another machine ended for good", error));
   }
 
   private report(

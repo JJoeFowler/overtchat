@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Trans, useTranslation } from "react-i18next";
 import { Plus, X } from "lucide-react";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { CategoryIcon } from "@/components/chat/attachment-icons";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -26,9 +27,15 @@ import { serverUrl } from "@/lib/api-url";
 import { cn } from "@/lib/utils";
 
 /**
- * Reference files every chat in the project can read. Files upload through
- * the attachment route and link to the project; the model reaches them with
- * the file tools rather than through the conversation.
+ * Reference files every chat in the project can read. Files upload through the
+ * attachment route and link to the project; the model reaches them with the
+ * file tools rather than through the conversation.
+ *
+ * @remarks
+ * Files on their way are kept here by name and count towards the project's
+ * limit, so that nobody can choose too many while others are uploading.
+ *
+ * @param props.projectId - The project the files belong to.
  */
 export function ProjectFilesCard({
   projectId,
@@ -47,6 +54,19 @@ export function ProjectFilesCard({
   const count = files?.length ?? 0;
   const full = count + uploading.length >= MAX_PROJECT_FILES;
 
+  /**
+   * Adds files to the project, one after the other.
+   *
+   * If there are more than the project has room for, a message says so and the
+   * first ones are taken. Kinds that can't be read as text are refused one by
+   * one, with their name. A file that fails is noted, with size and type but
+   * without its name, and shown; the others go on.
+   *
+   * Two files can have the same name, so each that is done removes only one
+   * entry from the list of names.
+   *
+   * @param chosen - The files, in the order that the person chose them.
+   */
   async function addFiles(chosen: File[]) {
     const room = MAX_PROJECT_FILES - count - uploading.length;
     if (chosen.length > room) {
@@ -72,6 +92,7 @@ export function ProjectFilesCard({
       try {
         await addMut.mutateAsync(file);
       } catch (err) {
+        noteErrorKind("projects", "adding a file failed", err, { size: file.size, mediaType: file.type });
         toast.error({
           title: t("projects.files.toast.addError", { filename: file.name }),
           description: getErrorMessage(err, t("projects.files.errors.addFallback")),

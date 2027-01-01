@@ -10,6 +10,9 @@ import {
   runInSandbox,
   SandboxError,
 } from "./client";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -147,6 +150,10 @@ describe("sandbox client", () => {
       available: false,
       unavailableReason: "unreachable",
     });
+    // The note keeps the kind of the network error.
+    expectNote(notes, "sandbox", "asking whether the sandbox works failed", {
+      error: "TypeError: fetch failed",
+    });
   });
 
   it("posts runs with the shared token", async () => {
@@ -163,6 +170,23 @@ describe("sandbox client", () => {
       files,
       timeout_seconds: 90,
     });
+  });
+
+  /**
+   * "Stop" can come after the sandbox has begun to answer. Reading then breaks
+   * off, which is no fault of the sandbox. Catches: checking for a
+   * stop only before the answer.
+   */
+  it("reports a stop while the answer is read as a stop", async () => {
+    const controller = new AbortController();
+    const response = json({});
+    response.json = async () => {
+      controller.abort();
+      throw controller.signal.reason;
+    };
+    fetchMock.mockResolvedValueOnce(response);
+    await expect(runInSandbox({ code: "1", files: [] }, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(notes).toEqual([]);
   });
 
   it("turns failures into sandbox errors and re-probes after server errors", async () => {
@@ -188,6 +212,8 @@ describe("sandbox client", () => {
     await expect(runInSandbox({ code: "1", files: [] })).rejects.toThrow(
       "The code sandbox is unreachable: fetch failed",
     );
+    // A sandbox that can't be reached during a run has a note of its own.
+    expectNote(notes, "sandbox", "reaching the sandbox failed", { error: "TypeError: fetch failed" });
   });
 
   it("propagates cancellation instead of reporting the sandbox as down", async () => {

@@ -38,6 +38,7 @@ import { agentFetch, agentJson } from "@/lib/agents/api";
 import { savedAgentReplica } from "@/lib/agents/savedReplica";
 import { AgentSessionStream, type StreamStatus } from "@/lib/agents/stream";
 import { findAgentSession, groupWorkspaces } from "@/lib/agents/workspaces";
+import { noteErrorKind } from "@/lib/noteFailures";
 import { deviceCacheOf } from "./deviceCache";
 import { queryKeys } from "./keys";
 
@@ -64,9 +65,15 @@ async function putAgentSessionRead({ sessionId, read }: ReadChange) {
 }
 
 /**
- * Marks a session's latest finished turn read or unread. The session list
- * moves at once so the drawer follows the tap, and is refetched if the server
- * refuses.
+ * Marks a session's latest finished turn read or unread. The session list moves
+ * at once so the drawer follows the tap. A list that is just being loaded is
+ * stopped first, because it was made before the change and would undo it.
+ *
+ * When the server has accepted, the change is applied again, in case a list was
+ * loaded in between. If it refuses, that is noted, the list is loaded anew, and
+ * with it the old state comes back. Nothing is tried twice.
+ *
+ * @returns The mutation. It takes the session's id and whether it is read.
  */
 export function useSetAgentSessionRead() {
   const queryClient = useQueryClient();
@@ -84,7 +91,10 @@ export function useSetAgentSessionRead() {
       apply(change);
     },
     onSuccess: (_result, change) => apply(change),
-    onError: () => queryClient.invalidateQueries({ queryKey: key }),
+    onError: (error) => {
+      noteErrorKind("agents", "could not mark a session as read", error);
+      return queryClient.invalidateQueries({ queryKey: key });
+    },
   });
 }
 
@@ -99,8 +109,10 @@ async function putAgentSessionPin({ sessionId, change }: PinChange) {
 }
 
 /**
- * Pins or unpins a session. The session list moves at once so the drawer
- * follows the tap, and is refetched if the server refuses.
+ * Pins or unpins a session, in the same way as `useSetAgentSessionRead`: the
+ * list moves at once, and is loaded anew if the server refuses, which is noted.
+ *
+ * @returns The mutation. It takes the session's id and the change to its pin.
  */
 export function useSetAgentSessionPin() {
   const queryClient = useQueryClient();
@@ -118,7 +130,10 @@ export function useSetAgentSessionPin() {
       apply(change);
     },
     onSuccess: (_result, change) => apply(change),
-    onError: () => queryClient.invalidateQueries({ queryKey: key }),
+    onError: (error) => {
+      noteErrorKind("agents", "could not pin or unpin a session", error);
+      return queryClient.invalidateQueries({ queryKey: key });
+    },
   });
 }
 

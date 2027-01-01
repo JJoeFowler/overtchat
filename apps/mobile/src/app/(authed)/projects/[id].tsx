@@ -44,6 +44,7 @@ import {
 } from "@/lib/queries/projects";
 import { useTheme } from "@/lib/theme";
 import { toastError, toastSuccess } from "@/lib/toast";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 export default function ProjectScreen() {
   const params = useLocalSearchParams<{ id: string }>();
@@ -54,6 +55,20 @@ export default function ProjectScreen() {
   return <ProjectScreenInner projectId={id} />;
 }
 
+/**
+ * The screen of one project: its name and look, its instructions, its model,
+ * its files and its chats.
+ *
+ * The project and the chats come from the same queries that the drawer uses.
+ * The chats are picked out of the whole list and sorted by their last change.
+ * The name is changed in its place: `renaming` shows the field, and `nameDraft`
+ * holds the text until it is done.
+ *
+ * Every change goes to the server on its own. If one fails, a note says which,
+ * without any name, and the person sees a message.
+ *
+ * @param projectId - The project.
+ */
 function ProjectScreenInner({ projectId }: { projectId: string }) {
   const { colors, radii, fonts } = useTheme();
   const { t } = useTranslation();
@@ -99,6 +114,11 @@ function ProjectScreenInner({ projectId }: { projectId: string }) {
     setRenaming(true);
   }
 
+  /**
+   * Ends the renaming and saves the new name. It runs when the field loses the
+   * focus and when "Done" is pressed, and does nothing for an empty name or the
+   * old one.
+   */
   function commitRename() {
     setRenaming(false);
     if (!project) return;
@@ -108,28 +128,52 @@ function ProjectScreenInner({ projectId }: { projectId: string }) {
       { name: next },
       {
         onSuccess: () => toastSuccess(t("projects.mobile.renamedToast")),
-        onError: (e) => toastError(t("projects.mobile.renameError"), e),
+        onError: (e) => {
+          noteErrorKind("projects", "could not rename a project", e);
+          toastError(t("projects.mobile.renameError"), e);
+        },
       },
     );
   }
 
+  /**
+   * Saves the icon and the color. The sheet closes when the server has them and
+   * stays open after a failure.
+   */
   function saveDetails(details: ProjectDetails) {
     updateMutation.mutate(
       { icon: details.icon, color: details.color },
       {
         onSuccess: () => editSheetRef.current?.dismiss(),
-        onError: (e) => toastError(t("projects.appearance.saveError"), e),
+        onError: (e) => {
+          noteErrorKind("projects", "could not save how a project looks", e);
+          toastError(t("projects.appearance.saveError"), e);
+        },
       },
     );
   }
 
+  /**
+   * Saves which model new chats of this project begin with.
+   *
+   * @param defaultModelId - The model, or null for the person's own default.
+   */
   function selectDefaultModel(defaultModelId: string | null) {
     updateMutation.mutate(
       { defaultModelId },
-      { onError: (e) => toastError(t("projects.mobile.changeModelError"), e) },
+      {
+        onError: (e) => {
+          noteErrorKind("projects", "could not change the model of a project", e);
+          toastError(t("projects.mobile.changeModelError"), e);
+        },
+      },
     );
   }
 
+  /**
+   * Deletes the project, after the question was answered with yes, and goes
+   * back to the chat.
+   */
   function confirmDelete() {
     if (!project) return;
     deleteMutation.mutate(project.id, {
@@ -137,7 +181,10 @@ function ProjectScreenInner({ projectId }: { projectId: string }) {
         toastSuccess(t("projects.toast.deletedTitle"));
         router.dismissTo("/chat");
       },
-      onError: (e) => toastError(t("projects.mobile.deleteError"), e),
+      onError: (e) => {
+        noteErrorKind("projects", "could not delete a project", e);
+        toastError(t("projects.mobile.deleteError"), e);
+      },
     });
   }
 

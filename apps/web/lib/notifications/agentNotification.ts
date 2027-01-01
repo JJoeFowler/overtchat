@@ -129,6 +129,12 @@ export function agentNotificationHeading(
 export const AGENT_PRESENCE_WINDOW_MS = 180_000;
 /** How often a client reports in while it can be seen. */
 export const AGENT_PRESENCE_HEARTBEAT_MS = 30_000;
+/**
+ * The longest time without use that a client reports, in milliseconds: one day.
+ * After more than that it is away in any case. The server refuses a larger
+ * number, so clients cut theirs off here.
+ */
+export const AGENT_PRESENCE_MAX_IDLE_MS = 86_400_000;
 
 /** Per-device choices for web and desktop alerts, kept in local storage. */
 export const AGENT_ALERT_SOUND_KEY = "overtchat:agent-alert-sound";

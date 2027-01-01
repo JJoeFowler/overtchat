@@ -1,4 +1,6 @@
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import "server-only";
+import { noteError } from "@overtchat/shared/diagnostics";
 import {
   claimDueRuns,
   claimManualRun,
@@ -44,10 +46,24 @@ const runScheduledTask: Runner = async (claim) => {
   await run(claim);
 };
 
+/**
+ * Starts a run without waiting for it, and counts it as active until it ends,
+ * however it ends. `tickScheduledTasks` uses the count to keep to its limit.
+ *
+ * A run records its own failures. What arrives here is therefore something
+ * else, such as the chat pipeline that can't be loaded. It is noted in the log,
+ * because nobody else would hear of it.
+ *
+ * @param claim - The run and its task.
+ * @param run - What carries it out. Tests pass their own.
+ */
 function start(claim: ClaimedRun, run: Runner): void {
   state.active.add(claim.runId);
   void run(claim)
-    .catch((error) => console.error("[scheduled-tasks] run failed", error))
+    .catch((error) => {
+      noteErrorKind("scheduled", "a run failed", error, { runId: claim.runId });
+      console.error("[scheduled-tasks] run failed", error);
+    })
     .finally(() => state.active.delete(claim.runId));
 }
 
@@ -82,6 +98,11 @@ export function runScheduledTaskNow(
   return claim;
 }
 
+/**
+ * The time between two looks. `OVERTCHAT_SCHEDULED_TASKS_TICK_MS` can change
+ * it, to 100 milliseconds at the least. Anything else in it is ignored, and 30
+ * seconds hold.
+ */
 function tickMs(): number {
   const configured = Number(process.env.OVERTCHAT_SCHEDULED_TASKS_TICK_MS);
   return Number.isFinite(configured) && configured >= 100
@@ -90,8 +111,17 @@ function tickMs(): number {
 }
 
 /**
- * Starts the clock. Runs a previous process left open are closed first:
- * nothing is still writing them.
+ * Starts the clock. Runs a previous process left open are closed first: nothing
+ * is still writing them. Does nothing if the clock already runs.
+ *
+ * The first look comes after one interval, not at once. The next one is always
+ * planned after the last one is through, so two can't overlap. A look that
+ * fails, for example because the database is busy, is noted in the log and the
+ * clock goes on: otherwise one bad moment would silently end every schedule
+ * until the next restart. The timer doesn't keep the process alive by itself.
+ *
+ * @throws {Error} When the runs left open can't be closed. The clock then
+ *   doesn't start.
  */
 export function startScheduledTasks(): void {
   if (state.timer) return;
@@ -105,7 +135,7 @@ export function startScheduledTasks(): void {
     try {
       tickScheduledTasks();
     } catch (error) {
-      console.error("[scheduled-tasks] tick failed", error);
+      noteError("scheduled", "looking for due tasks failed", error);
     }
     state.timer = setTimeout(loop, tickMs());
     state.timer.unref?.();

@@ -398,6 +398,8 @@ export class ConnectorTimelineStore {
       }
       const commits = [{ envelope: canonicalEnvelope, resolve, reject }];
       const timer = setTimeout(() => {
+        // Not noted here: every waiting commit is rejected with the same error,
+        // and whoever made it deals with that.
         void this.drainPending(sessionId).catch(() => {});
       }, COMMIT_DELAY_MS);
       timer.unref();

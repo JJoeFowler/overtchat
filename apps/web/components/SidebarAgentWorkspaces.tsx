@@ -22,6 +22,7 @@ import type {
   AgentWorkspaceGitStatus,
 } from "@overtchat/agent-bridge";
 import { agentProviderMetadata } from "@overtchat/agent-bridge";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import {
   AGENT_SESSION_PREVIEW_COUNT,
   agentSessionIsRunning,
@@ -79,6 +80,41 @@ import {
 const DEFAULT_WORKSPACE_ORDER: string[] = [];
 const DEFAULT_EXPANSION: Record<string, boolean> = {};
 
+/**
+ * The agents' workspaces in the sidebar: pinned sessions on top, then each
+ * workspace with its sessions, and a workspace's worktrees nested under it.
+ *
+ * @remarks
+ * **Order and open folders** are kept in the browser's local storage, under
+ * keys that contain the server and the person, so that two accounts or two
+ * servers in one browser don't mix. The stored values are treated as unknown,
+ * because older versions or other code may have written something else.
+ *
+ * **Dragging** uses a copy of the list taken when the drag starts. The list can
+ * be refetched at any moment, and replacing the rows while the drag library
+ * moves their elements would break the drag. Only workspaces on the top level
+ * can be sorted, only while organizing, and only when there are at least two.
+ *
+ * **Revealing the open session:** when the person opens a session, or it first
+ * appears in the list, its workspace (and for a worktree the workspace above
+ * it) is opened. The ref remembers which session was revealed, so that a
+ * workspace the person then closes by hand stays closed when the list is
+ * refetched. A pinned session is already visible at the top, so it opens
+ * nothing.
+ *
+ * **Removing** asks first, in a dialog held here rather than in the row, so
+ * that a refetch that replaces the row can't take the dialog away. For a
+ * worktree the button waits until the dialog can say what would be lost.
+ *
+ * The clock for "working for ..." ticks every second only while a pinned
+ * session works, and otherwise every 30 seconds.
+ *
+ * @param props.connections - Every connected agent with its workspaces and
+ *   sessions.
+ * @param props.providerFilter - Show only this agent's sessions; null shows
+ *   all.
+ * @param props.organizing - Whether the list is being sorted and edited.
+ */
 export function SidebarAgentWorkspaces({
   connections,
   providerFilter,
@@ -106,6 +142,14 @@ export function SidebarAgentWorkspaces({
     pendingRemovalWorktree?.id ?? "",
   );
 
+  /**
+   * Removes the workspace or worktree the dialog asks about.
+   *
+   * If the person is looking at one of its sessions, or is starting a new one
+   * in it, they are sent to the agents' home page, because their page would no
+   * longer exist. The dialog closes only after a success. A failure is noted
+   * and its message shows in the dialog, where the person can try again.
+   */
   async function confirmRemoval() {
     if (!pendingRemoval || removal.isPending) return;
     setRemovalError("");
@@ -135,6 +179,7 @@ export function SidebarAgentWorkspaces({
       });
       setPendingRemoval(null);
     } catch (error) {
+      noteErrorKind("agents", "removing a workspace failed", error);
       setRemovalError(
         error instanceof Error
           ? error.message

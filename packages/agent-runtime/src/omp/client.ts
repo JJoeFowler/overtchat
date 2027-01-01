@@ -1,3 +1,4 @@
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import type { AgentInteractionValue, AgentModel, AgentSlashCommand, AgentSessionStats } from "@overtchat/agent-bridge";
 import type { AgentSubmissionOptions, ResolvedAgentImage } from "@overtchat/agent-runtime/providers/types";
 import { OMP_MODES, ompApprovalMode } from "@overtchat/agent-runtime/omp/config";
@@ -466,7 +467,8 @@ export class OmpClient {
             this.emit({ type: "message_end", message: messages[0] });
           }
         })
-        .catch(() => {});
+        // The message is shown all the same, only without its id in the history.
+        .catch((error) => noteErrorKind("agents", "could not find a message's place in the history", error, { provider: "omp" }));
     }
   }
 

@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 vi.mock("server-only", () => ({}));
 
@@ -120,5 +123,17 @@ describe("app update check", () => {
     await expect(getAppUpdateStatus()).resolves.toMatchObject({
       updateMethod: "overtchat",
     });
+  });
+
+  /**
+   * A check that fails must not look as if there were no newer version. The log
+   * says that it failed and why.
+   */
+  it("notes why the newest version is unknown", async () => {
+    // Arrange: a server without a connection to the internet.
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
+    const { getAppUpdateStatus } = await import("./update-check");
+    await expect(getAppUpdateStatus()).resolves.toMatchObject({ latestVersion: null });
+    expectNote(notes, "updates", "checking for a new version failed", { error: "TypeError: fetch failed" });
   });
 });

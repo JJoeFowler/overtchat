@@ -30,6 +30,7 @@ import {
 import { authFetch, getApiBase } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import { toastError, toastSuccess } from "@/lib/toast";
+import { noteErrorKind, noteLinkFailed } from "@/lib/noteFailures";
 import { CodeBlock } from "./CodeBlock";
 import { DOCUMENT_ICONS } from "./DocumentCard";
 import { MarkdownBody } from "./MarkdownBody";
@@ -39,6 +40,21 @@ type ShownDocument = DocumentDraft & { version?: number };
 /**
  * A full-screen view of the document version produced by one tool call, with
  * navigation to the document's other saved versions.
+ *
+ * The version is looked up in the messages again on every change, so a document
+ * that is still being written grows on the screen. It closes itself when the
+ * version is gone, for example because the message was edited. While it is
+ * being written, it is shown as source text and can't be copied, shared or
+ * saved, as those would take half a document.
+ *
+ * Copying, sharing and saving each note a failure without the document's name.
+ * Copying and saving also show it, sharing doesn't.
+ *
+ * @param messages - The chat's messages, in which the versions are found.
+ * @param toolCallId - The tool call whose version is shown.
+ * @param streaming - Whether a reply is being written now.
+ * @param onSelect - Asks for another version, by its tool call.
+ * @param onClose - Closes the view.
  */
 export function DocumentViewer({
   messages,
@@ -84,6 +100,19 @@ export function DocumentViewer({
           total: view.versions.at(-1)!.version,
         });
 
+  /**
+   * Saves the shown version into a folder that the person picks. A Word file is
+   * made by the server from the source text, everything else is written as it
+   * is.
+   *
+   * The conversion comes first, so that a failed one doesn't leave the folder
+   * picker open. Closing the picker without a choice is no failure: the phone
+   * reports it as an error with "cancel" in its text, which is the only way to
+   * tell it apart.
+   *
+   * @param format - "source" for the document's own text, "docx" for Word.
+   * @returns A promise that ends when the outcome is shown. It never throws.
+   */
   async function save(format: "source" | "docx") {
     const shown = document!;
     setSaving(true);
@@ -114,8 +143,10 @@ export function DocumentViewer({
       }
       toastSuccess(t("chat.mobile.documents.saved"));
     } catch (error) {
-      if (!(error instanceof Error && /cancel/i.test(error.message)))
+      if (!(error instanceof Error && /cancel/i.test(error.message))) {
+        noteErrorKind("files", "could not save a document", error);
         toastError(t("chat.mobile.documents.saveFailed"), error);
+      }
     } finally {
       setSaving(false);
     }
@@ -194,7 +225,10 @@ export function DocumentViewer({
                 onPress={() => {
                   Clipboard.setStringAsync(document.content)
                     .then(() => toastSuccess(t("chat.documents.documentCopied")))
-                    .catch((error: unknown) => toastError(t("chat.documents.copyDocumentFailed"), error));
+                    .catch((error: unknown) => {
+                      noteErrorKind("files", "could not copy a document", error);
+                      toastError(t("chat.documents.copyDocumentFailed"), error);
+                    });
                 }}
                 disabled={writing}
               />
@@ -202,7 +236,9 @@ export function DocumentViewer({
                 label={t("chat.mobile.documents.share")}
                 icon="share"
                 onPress={() => {
-                  void Share.share({ title: document.title, message: document.content }).catch(() => {});
+                  void Share.share({ title: document.title, message: document.content }).catch((error) =>
+                    noteErrorKind("files", "could not share a document", error),
+                  );
                 }}
                 disabled={writing}
               />
@@ -300,7 +336,19 @@ function previewHtml(document: ShownDocument, svgAlt: string): string {
   return htmlPreviewDocument(document.content);
 }
 
-/** Untrusted HTML without cookies, file access, navigation or a native bridge. */
+/**
+ * Shows a document that is a web page. A model wrote it, so it is untrusted: it
+ * gets no cookies, no files, no windows of its own and no way to talk to the
+ * app.
+ *
+ * It may not leave its page either. A link to the web, a mail address or a
+ * phone number opens outside the app, and any other address is ignored, apart
+ * from "about:" pages. If the phone can't open a link, that is noted without
+ * the address.
+ *
+ * @param html - The whole page.
+ * @param background - The color behind it, until the page paints its own.
+ */
 function SandboxedPreview({ html, background }: { html: string; background: string }) {
   const source = useMemo(() => ({ html, baseUrl: "about:blank" }), [html]);
   return (
@@ -320,7 +368,7 @@ function SandboxedPreview({ html, background }: { html: string; background: stri
       onShouldStartLoadWithRequest={(request) => {
         if (request.url === "about:blank" || request.url.startsWith("about:")) return true;
         // Links leave the preview for the system browser instead of navigating it.
-        if (/^(https?|mailto|tel):/i.test(request.url)) void Linking.openURL(request.url).catch(() => {});
+        if (/^(https?|mailto|tel):/i.test(request.url)) void Linking.openURL(request.url).catch(noteLinkFailed("document"));
         return false;
       }}
     />

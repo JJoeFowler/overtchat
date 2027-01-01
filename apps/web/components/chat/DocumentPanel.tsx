@@ -7,6 +7,7 @@ import type { UIMessage } from "ai";
 import { useTheme } from "next-themes";
 import { writeText } from "clipboard-polyfill";
 import { CodeBlock, Streamdown } from "streamdown";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { useMarkdownLabels } from "@/lib/chat/useMarkdownLabels";
 import {
   ChevronLeft,
@@ -120,6 +121,13 @@ export function DocumentPanel({
     );
   }
 
+  /**
+   * Saves the shown document as a Word file, which the server makes.
+   *
+   * The text and the file's name are those of the document that was shown at
+   * the click, even if another version is chosen meanwhile. A failure is noted
+   * with the kind of document only, and shown. The button is off while it runs.
+   */
   async function exportWord() {
     const shown = document!;
     setExporting(true);
@@ -136,7 +144,8 @@ export function DocumentPanel({
       });
       if (!response.ok) throw new Error(`Export failed (${response.status})`);
       save(await response.blob(), documentFilename(shown, "docx"));
-    } catch {
+    } catch (error) {
+      noteErrorKind("documents", "exporting a document failed", error, { type: shown.type });
       toast.error({
         title: t("chat.documents.exportFailedTitle"),
         description: t("chat.errors.checkConnection"),
@@ -222,7 +231,10 @@ export function DocumentPanel({
               onClick={() => {
                 void writeText(document.content)
                   .then(() => toast.success(t("chat.documents.documentCopied")))
-                  .catch(() => toast.error(t("chat.documents.copyDocumentFailed")));
+                  .catch((error) => {
+                    noteErrorKind("clipboard", "copying failed", error);
+                    toast.error(t("chat.documents.copyDocumentFailed"));
+                  });
               }}
             >
               <Copy />
@@ -398,6 +410,22 @@ type PreviewError =
     }
   | { kind: "raw"; message: string };
 
+/**
+ * Turns an SVG text into an image with a known size.
+ *
+ * @remarks
+ * The browser decodes it as an image, so that scripts inside never run, and the
+ * size is needed to zoom and to fit it. The image has an address in the
+ * browser's memory, which is released as soon as the text changes or the
+ * preview closes. A result that arrives after that is dropped.
+ *
+ * @param svg - The drawing, or null while there is none yet.
+ * @returns The image or an error for exactly this text, and null while it's
+ *   loading. The state keeps the text it belongs to, so an older drawing is
+ *   never returned for a newer text. A drawing that can't be decoded is noted,
+ *   and its error has the browser's own words if there are any. One without a
+ *   size only gives an error.
+ */
 function useImage(svg: string | null) {
   const [state, setState] = useState<
     { source: string; image?: LoadedImage; error?: PreviewError } | null
@@ -423,6 +451,7 @@ function useImage(svg: string | null) {
       })
       .catch((reason: unknown) => {
         if (!cancelled) {
+          noteErrorKind("documents", "showing a drawing failed", reason);
           setState({
             source: svg,
             error:
@@ -479,6 +508,20 @@ function SvgPreview({ source }: { source: string }) {
   );
 }
 
+/**
+ * Draws a Mermaid diagram in the document panel.
+ *
+ * It goes in two steps: Mermaid turns the text into SVG, in light or dark
+ * colors, and `useImage` turns that into an image. The result is stored with a
+ * key made of the text and the colors, so that a change of either shows the
+ * loading sign and not the old diagram. Results of an abandoned attempt are
+ * dropped.
+ *
+ * The first step fails for a text with a mistake in it, which is noted and
+ * shown.
+ *
+ * @param props.source - The diagram's text, complete.
+ */
 function MermaidPreview({ source }: { source: string }) {
   const { t } = useTranslation();
   const { resolvedTheme } = useTheme();
@@ -495,6 +538,7 @@ function MermaidPreview({ source }: { source: string }) {
       })
       .catch((reason: unknown) => {
         if (!cancelled) {
+          noteErrorKind("documents", "showing a diagram failed", reason);
           setRendered({
             key,
             error:

@@ -18,6 +18,7 @@ import {
   type AgentSessionLaunchConfig,
 } from "@overtchat/agent-bridge";
 import { resolveAgentSessionDraftSelection } from "@overtchat/shared/agent-creation";
+import { note } from "@overtchat/shared/diagnostics";
 import { AgentProviderIcon } from "@/components/agents/AgentProviderIcon";
 import { AgentHistoryText } from "@/components/agents/AgentAttachedHistory";
 import { AgentComposer } from "@/components/agents/AgentComposer";
@@ -45,6 +46,7 @@ import { useAgentDraft } from "@/lib/agents/drafts";
 import { composerColumn } from "@/lib/layout";
 import { agentJson } from "@/lib/agents/api";
 import { getAuthClient } from "@/lib/auth/client";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 /**
  * The Agents home: a new session with the agent and workspace used most
@@ -153,6 +155,26 @@ export default function NewAgentScreen() {
   );
 }
 
+/**
+ * The screen that starts a session: the agent and its folder, its settings, and
+ * the first message.
+ *
+ * There is one draft for the whole screen, so switching the agent or the folder
+ * keeps what was typed. A session that continues another conversation has a
+ * draft of its own, which carries that history. The settings in `config` begin
+ * with those of the continued conversation, if there is one, and then hold what
+ * the person chose; what is missing or not offered by this agent gets a value
+ * from `resolveAgentSessionDraftSelection`.
+ *
+ * @param setups - Every agent in every folder, to choose from.
+ * @param workspace - The chosen folder.
+ * @param provider - The chosen agent.
+ * @param folder - The same choice with its names, to show.
+ * @param fork - The id of the draft with the history, if there is one.
+ * @param chooseWorkspace - Whether to begin with the choice of the folder.
+ * @param handoff - Whether that history comes from a chat. The agent can still
+ *   be changed then.
+ */
 function NewAgent({
   setups,
   workspace,
@@ -214,6 +236,27 @@ function NewAgent({
   });
   const model = selection.model;
 
+  /**
+   * Starts the session and sends the first message to it. These are two
+   * requests, and the second can fail when the first did not:
+   *
+   * 1. The session is made. If this fails, the error is shown here and the
+   *    draft stays. If the person left the screen meanwhile, the message waits
+   *    as a draft in the new session, and is not sent.
+   * 2. The message is saved as the new session's draft, together with its
+   *    number. From here on nothing is lost: a failure is repeated from the
+   *    session, instead of making a second one.
+   * 3. A session that continues a conversation gets its name first, or the
+   *    agent would name it after the history. If that fails, it is noted and
+   *    the message goes out all the same.
+   * 4. The message is sent, and the saved draft is emptied.
+   * 5. Whatever happened after the first step, the new session opens, if this
+   *    screen is still there.
+   *
+   * After 150 seconds everything is stopped. That is noted as "took too long".
+   * The error it causes isn't noted again, unless it was the naming that was
+   * stopped. Any other failure is noted with whether the session was made.
+   */
   async function send() {
     if (
       lock.current ||
@@ -227,7 +270,10 @@ function NewAgent({
     setError(undefined);
     let sessionId: string | undefined;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 150_000);
+    const timer = setTimeout(() => {
+      note("agents", "starting a session took too long");
+      controller.abort();
+    }, 150_000);
     const images = draft.images.map(({ uploadId, filename, mediaType }) => ({
       uploadId,
       filename,
@@ -240,6 +286,7 @@ function NewAgent({
         draft.forkContext?.text,
       );
     } catch (cause) {
+      noteErrorKind("agents", "could not prepare the first message", cause);
       setError(String(cause));
       lock.current = false;
       setPending(false);
@@ -293,7 +340,7 @@ function NewAgent({
           `/api/agent-sessions/${encodeURIComponent(sessionId)}`,
           { type: "set_session_name", name: draft.forkContext.title },
           controller.signal,
-        ).catch(() => undefined);
+        ).catch((cause) => noteErrorKind("agents", "could not name a new session", cause));
       }
       await agentJson(
         `/api/agent-sessions/${encodeURIComponent(sessionId)}`,
@@ -304,6 +351,8 @@ function NewAgent({
         current === submittedDraft ? { message: "", images: [] } : current,
       );
     } catch (cause) {
+      if (!controller.signal.aborted)
+        noteErrorKind("agents", "could not start a session", cause, { created: !!sessionId });
       if (!mounted.current) return;
       if (!sessionId)
         setError(

@@ -26,6 +26,7 @@ import {
   useReorderSettingsModels,
 } from "@/lib/queries/settings";
 import { useTheme } from "@/lib/theme";
+import { noteErrorKind } from "@/lib/noteFailures";
 export default function Models() {
   return (
     <AdminGate>
@@ -33,6 +34,14 @@ export default function Models() {
     </AdminGate>
   );
 }
+
+/**
+ * The administrator's list of models: a search, a mode for changing the order,
+ * and the model for tasks in the background.
+ *
+ * The order can't be changed while a search hides some models, since "one up"
+ * would then mean something else than it looks like.
+ */
 function ModelList() {
   const { t } = useTranslation();
   const query = useSettingsQuery<{ modelConfigs: SettingsModelConfig[] }>(
@@ -56,6 +65,15 @@ function ModelList() {
   const modeDisabled = reordering
     ? reorder.isPending
     : busy || !!search || models.length < 2 || !!query.error;
+  /**
+   * Moves a model one place up or down and saves the whole order. One move is
+   * saved at a time, which the ref `moving` makes sure of between two drawings.
+   * A failure is noted; the mutation puts the list back and holds the message
+   * that is shown above it.
+   *
+   * @param id - The model.
+   * @param offset - -1 for up, 1 for down. At either end nothing happens.
+   */
   function move(id: string, offset: -1 | 1) {
     if (!reordering || search || busy || moving.current || query.error) return;
     const index = models.findIndex((model) => model.id === id);
@@ -66,7 +84,8 @@ function ModelList() {
     moving.current = true;
     void reorder
       .mutateAsync(ids)
-      .catch(() => {
+      .catch((error) => {
+        noteErrorKind("settings", "could not reorder the models", error);
         // The mutation restores the list and exposes the error beside its controls.
       })
       .finally(() => {

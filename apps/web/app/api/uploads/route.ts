@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import { CLIENT_HEADER } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { auth } from "@/lib/auth/server";
 import { createUpload, uploadPath } from "@/lib/db/uploads";
 import {
@@ -58,6 +59,7 @@ export async function POST(req: Request) {
     if (err instanceof ExtractionError) {
       return Response.json({ error: err.message }, { status: err.status });
     }
+    noteErrorKind("uploads", "saving a file failed", err, { size: file.size, mediaType });
     console.error("[extract]", err);
     return Response.json({ error: "Failed to read file." }, { status: 422 });
   }

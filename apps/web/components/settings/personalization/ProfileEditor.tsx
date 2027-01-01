@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -22,6 +23,21 @@ import {
   SettingsSection,
 } from "../SettingsRows";
 
+/**
+ * The form with what models should know about the person, and with the limits
+ * that belong to the account: the length of replies, the size of the memory and
+ * the size of photos.
+ *
+ * @remarks
+ * The numbers are kept as text while they are typed. As numbers, a field that
+ * is emptied to type a new value would jump to 0. The browser checks their
+ * limits before it lets the form be sent, and the server checks them again.
+ *
+ * The fields start with the saved values and are saved together. The button is
+ * off until something differs from what is saved.
+ *
+ * @param props.personalization - The saved values, already loaded.
+ */
 export function ProfileEditor({
   personalization,
 }: {
@@ -42,6 +58,10 @@ export function ProfileEditor({
     occupation.trim() !== (personalization.occupation ?? "") ||
     about.trim() !== (personalization.about ?? "");
 
+  /**
+   * Saves all fields. A failure is noted without what they contain, and shown
+   * under the form, which keeps the changes.
+   */
   async function save(event: React.FormEvent) {
     event.preventDefault();
     setError("");
@@ -54,6 +74,7 @@ export function ProfileEditor({
       });
       toast.success({ title: t("personalization.profile.savedToast") });
     } catch (cause) {
+      noteErrorKind("personalization", "saving the profile failed", cause);
       setError(getErrorMessage(cause, t("personalization.profile.saveError")));
     }
   }

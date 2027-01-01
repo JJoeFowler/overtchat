@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import {
   markChatSeen,
   useActiveChatIds,
@@ -32,8 +33,19 @@ function useWindowAttended(): boolean {
 
 /**
  * Keeps the chat list's unread dots in step with what the person has seen: a
- * reply that ends in a chat they are not on shows its dot, and the open
- * chat's replies are marked seen while the window is in front.
+ * reply that ends in a chat they are not on shows its dot, and the open chat's
+ * replies are marked seen while the window is in front.
+ *
+ * @remarks
+ * It draws nothing and is mounted once for the page. Two effects do the work.
+ * The first compares the running replies with the last time it looked. When one
+ * has ended, it fetches the chat list again, because only the list says which
+ * chats are unread. The second tells the server that the open chat was seen,
+ * but only while the window is visible and has the focus, since a chat in a
+ * window behind others hasn't been read.
+ *
+ * A report that fails is only noted. The next list still calls the chat unread,
+ * and that starts the report again.
  */
 export function ChatUnreadActivity() {
   const queryClient = useQueryClient();
@@ -58,7 +70,8 @@ export function ChatUnreadActivity() {
   useEffect(() => {
     if (!openIsUnread || !attended || !openChatId) return;
     // A look the server missed is reported again with the next list.
-    void markChatSeen(queryClient, openChatId).catch(() => undefined);
+    void markChatSeen(queryClient, openChatId).catch((error) =>
+      noteErrorKind("chats", "marking a chat as seen failed", error, { chatId: openChatId }));
   }, [attended, openChatId, openIsUnread, queryClient]);
 
   return null;

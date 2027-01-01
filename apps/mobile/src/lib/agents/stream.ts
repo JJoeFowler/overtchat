@@ -1,5 +1,7 @@
 import { i18n } from "@overtchat/shared/i18n";
+import { noteErrorKind } from "@/lib/noteFailures";
 import { ApiError } from "@overtchat/shared";
+import { note } from "@overtchat/shared/diagnostics";
 import {
   applyEnvelopeToReplica,
   applyLegacyEnvelopeToReplica,
@@ -125,6 +127,37 @@ export class AgentSessionStream {
     void this.connect(generation);
   }
 
+  /**
+   * Makes one attempt to follow a session, and stays with it until it ends.
+   *
+   * 1. A watchdog is set. The server sends a sign of life every 15 seconds, so
+   *    a minute of silence means that the connection is dead although the phone
+   *    still believes in it. That is noted, and the request is stopped.
+   * 2. The session is opened with one request: from the last known place (the
+   *    cursor) if there is one, or whole. An answer about another session, or
+   *    in an unknown form, is an error. If the answer doesn't fit the replica,
+   *    the cursor is dropped, because asking from the same place would give the
+   *    same answer every time.
+   * 3. The replica, the phone's copy of the session, is passed on, and the
+   *    stream of events is opened from its new cursor.
+   * 4. Each event that is new changes the replica and passes it on. Events of
+   *    an unknown kind are passed over; any other sets the count of attempts
+   *    back. An event that can't be applied ends the attempt, and the next one
+   *    starts by opening the session again.
+   *
+   * After an error the status becomes "reconnecting", and the next attempt
+   * follows after 1, 2, 4 seconds and so on, 30 at most. With 401, 403 or 404
+   * there is no use in trying again, so the status is "error" and it ends; 404
+   * also calls `onGone`. That the connection was lost is noted for the first
+   * failure in a row only, as the later ones have the same reason. A silence
+   * and an answer that doesn't fit have notes of their own each time.
+   *
+   * It never throws; everything goes to `onReplica` and `onStatus`. An attempt
+   * that `stop` or `reconnect` has replaced says and notes nothing more.
+   *
+   * @param generation - The number of this attempt. When it no longer is the
+   *   newest, the attempt is over.
+   */
   private async connect(generation: number) {
     const controller = new AbortController();
     this.controller = controller;
@@ -133,7 +166,10 @@ export class AgentSessionStream {
     const touch = () => {
       clearTimeout(watchdog);
       // The server emits a heartbeat every 15s. Recover half-open connections.
-      watchdog = setTimeout(() => controller.abort(), 60_000);
+      watchdog = setTimeout(() => {
+        if (current()) note("agents", "a session went silent");
+        controller.abort();
+      }, 60_000);
     };
     const commit = (replica: AgentSessionReplica) => {
       if (!current()) return;
@@ -174,6 +210,7 @@ export class AgentSessionStream {
           this.replica,
         );
       } catch (error) {
+        noteErrorKind("agents", "could not open a session from its cursor", error);
         // The same cursor would be answered with the same events again, so
         // the retry reads the session whole.
         if (this.replica?.cursor) this.replica = { ...this.replica, cursor: null };
@@ -238,6 +275,9 @@ export class AgentSessionStream {
         throw new Error(i18n.t("agents.mobile.errors.connectionClosed"));
     } catch (error) {
       if (!current()) return;
+      // The attempts after the first fail for the same reason.
+      if (this.attempt === 0)
+        noteErrorKind("agents", "lost the connection to a session", error);
       const message =
         error instanceof Error
           ? error.message

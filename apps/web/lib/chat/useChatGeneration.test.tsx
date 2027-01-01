@@ -9,6 +9,9 @@ import type {
 import type { UIMessage } from "ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChatGeneration } from "./useChatGeneration";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 /** The parts of the transport the hook listens to, driven by the test. */
 function fakeTransport() {
@@ -299,6 +302,10 @@ describe("web chat generation", () => {
       resumeStream.mockRejectedValue(new Error("stopped"));
       await act(async () => window.dispatchEvent(new Event("online")));
       expect(resumeStream).toHaveBeenCalledOnce();
+      // Neither failure shows on the screen, so both must be in the log, with
+      // the chat's id.
+      expectNote(notes, "chat", "reading a running reply failed", { chatId: "chat", error: "Error" });
+      expectNote(notes, "chat", "looking for a running reply failed", { chatId: "chat", error: "Error" });
     });
 
     it("looks again when the person asks, an error or not", async () => {

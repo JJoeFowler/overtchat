@@ -9,6 +9,13 @@ import {
 } from "@/components/settings/SettingsUI";
 import { useSettingsQuery } from "@/lib/queries/settings";
 import { STORE_REVIEW_URL } from "@/lib/storeReview";
+import { noteLinkFailed } from "@/lib/noteFailures";
+
+/**
+ * The settings page with the versions of the app and the server, and a way to
+ * rate the app. The server's version comes from its open "ping" address. If the
+ * store can't be opened, that is noted and nothing is shown.
+ */
 export default function About() {
   const { t } = useTranslation();
   const query = useSettingsQuery<{ version: string; apiLevel: number }>(
@@ -43,7 +50,7 @@ export default function About() {
           title={t("settings.mobile.about.rate")}
           icon="star-outline"
           external
-          onPress={() => void Linking.openURL(STORE_REVIEW_URL).catch(() => {})}
+          onPress={() => void Linking.openURL(STORE_REVIEW_URL).catch(noteLinkFailed("store review"))}
         />
       </Section>
     </SettingsPage>

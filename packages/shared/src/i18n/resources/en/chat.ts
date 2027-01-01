@@ -187,6 +187,7 @@ export const chat = {
     handOffToAgent: "Hand off to agent",
     routedTo: "Answered by {{model}}",
     handOffFailed: "Couldn't hand off to agent",
+    handOffTooLong: "This chat is too long for your browser to pass on.",
     handOffMessageMissing: "That reply is no longer available. Try again.",
     handOffNoAgents: "No agent workspaces available",
     handOffNoAgentsHint:
@@ -783,6 +784,7 @@ export const chat = {
     unavailableForModel: "Unavailable for this model",
     cameraPermissionRequired: "Camera permission required",
     photoLibraryPermissionRequired: "Photo library permission required",
+    pickerFailed: "Couldn’t open the camera or your files",
     openProject: "Open project {{name}}",
     chatError: "Chat error",
     refreshMessagesFailed: "Couldn't refresh messages",

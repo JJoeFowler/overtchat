@@ -10,6 +10,9 @@ import {
   McpRuntime,
   mcpConnectionRevision,
 } from "./runtime";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 function server(
   id: string,
@@ -228,6 +231,9 @@ describe("conversation MCP runtime", () => {
 
     await second.release();
     await runtime.close();
+    // The chat goes on without the server's tools, so the note is what says
+    // which server was missing.
+    expectNote(notes, "mcp", "connecting to a server failed", { serverId: "offline", error: "Error" });
   });
 
   it("reconnects a transport that disconnected between turns", async () => {

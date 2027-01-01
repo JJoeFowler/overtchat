@@ -5,6 +5,7 @@ import { Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -30,6 +31,15 @@ import {
 } from "../SettingsRows";
 import { McpHealthBadge } from "./McpHealthBadge";
 
+/**
+ * The administrator's list of MCP servers: whether each one works, who can use
+ * it, and editing and deleting.
+ *
+ * @remarks
+ * The question before deleting is held here and not in a row, so that a refetch
+ * of the list can't take it away. Only the row that is being changed is off
+ * meanwhile.
+ */
 export function McpServersPanel() {
   const { t } = useTranslation();
   const { data: servers = [], isPending, error } = useMcpServers();
@@ -39,6 +49,11 @@ export function McpServersPanel() {
   const [pendingDelete, setPendingDelete] = useState<McpServer | null>(null);
   const [deleteError, setDeleteError] = useState("");
 
+  /**
+   * Changes who can use a server. The call takes the whole entry, so the name
+   * and the configuration go along unchanged. A failure is noted with the
+   * server's id, since a name or address can be private, and shown.
+   */
   async function setAvailability(
     server: McpServer,
     availability: McpServerAvailability,
@@ -50,6 +65,7 @@ export function McpServersPanel() {
         input: { name: server.name, availability, config: server.config },
       });
     } catch (error) {
+      noteErrorKind("mcp", "changing who can use a server failed", error, { serverId: server.id });
       toast.error({
         title: t("tools.mcp.manage.availabilityErrorTitle"),
         description: getErrorMessage(
@@ -62,6 +78,10 @@ export function McpServersPanel() {
     }
   }
 
+  /**
+   * Deletes the server that the dialog asks about. A failure is noted and shown
+   * in the dialog, which stays open.
+   */
   async function confirmDelete() {
     if (!pendingDelete) return;
     setDeleteError("");
@@ -73,6 +93,7 @@ export function McpServersPanel() {
       });
       setPendingDelete(null);
     } catch (error) {
+      noteErrorKind("mcp", "deleting a server failed", error, { serverId: pendingDelete.id });
       setDeleteError(
         getErrorMessage(error, t("tools.mcp.manage.deleteErrorFallback")),
       );

@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDatabase } from "./test-database";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 vi.mock("server-only", () => ({}));
 const fixture = vi.hoisted(() => ({ db: null as unknown }));
@@ -165,6 +168,34 @@ describe("a scheduled run", () => {
     await expect(runScheduledTask(broken)).resolves.toBeUndefined();
     expect(runOf(broken.runId)).toMatchObject({ status: "error", error: "Disk full." });
     error.mockRestore();
+    // Nobody watches a scheduled run, so the failure and the refusal at the top
+    // both have to be in the log.
+    expectNote(notes, "scheduled", "a run failed", { error: "Error" });
+    expectNote(notes, "scheduled", "a run was refused", { status: 404, error: "ChatRequestError" });
+  });
+
+  /**
+   * If the outcome can't be saved, the run looks as if it were still going on.
+   * The note is then the only trace of what happened, and the failure must not
+   * reach the scheduler.
+   */
+  it("notes a reply that broke off and an outcome that could not be recorded", async () => {
+    // Arrange: a reply that breaks off, and a database that refuses to change
+    // the status of a run.
+    const broken = new ReadableStream({ start: (controller) => controller.error(new TypeError("terminated")) });
+    mocks.runChat.mockResolvedValueOnce(new Response(broken));
+    const claimed = claim();
+    raw.exec("CREATE TRIGGER refuse BEFORE UPDATE OF status ON scheduled_task_runs BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    try {
+      // Act: carry the run out. It ends without an error of its own.
+      await expect(runScheduledTask(claimed)).resolves.toBeUndefined();
+    } finally {
+      // The database is shared with the other tests.
+      raw.exec("DROP TRIGGER refuse");
+    }
+    // Assert: both failures are there, since they have different causes.
+    expectNote(notes, "scheduled", "reading a run's reply failed", { error: "TypeError: terminated" });
+    expectNote(notes, "scheduled", "recording a run failed", { error: "SqliteError: refused" });
   });
 
   it("switches the task off when its model is gone, without calling a model", async () => {

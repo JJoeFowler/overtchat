@@ -15,6 +15,7 @@ import {
 import type { UIMessage } from "ai";
 import { authFetch } from "@/lib/api";
 import { replyLifecycle } from "@/lib/chat/replyLifecycle";
+import { noteErrorKind } from "@/lib/noteFailures";
 
 /** A break shorter than this is not worth telling the person about. */
 const RECONNECTING_NOTICE_MS = 2_000;
@@ -42,6 +43,29 @@ function takeSavedMessage(
  * saved message of one that ended out of sight, and gives the queue and the
  * Stop button their say over it. Reading the reply, and reading it again when
  * the connection breaks, is the transport's job.
+ *
+ * How it does that:
+ *
+ * - A coordinator per server and chat knows whether a reply runs. It is told
+ *   the chat's status after every drawing, and is given the ways to ask the
+ *   server, to stop a reply and to apply its end.
+ * - `join` asks the server whether a reply is running, and only then lets the
+ *   chat read it. It asks once at a time, only while the app is in front and
+ *   the chat is idle. If asking fails, that is noted, unless it was stopped on
+ *   purpose, and counts as "no reply". Going on with a reply that was found can
+ *   fail too, and is noted by itself.
+ * - `settle` puts a reply that ended out of sight in place, but only once the
+ *   chat has finished reading, which would otherwise overwrite it.
+ * - The props are kept in a ref that is renewed after each drawing, so that a
+ *   function called late uses the newest ones, and the effects don't start
+ *   again for every change.
+ *
+ * While `suspended`, during a voice call, nothing is joined, stopped or
+ * applied.
+ *
+ * @returns `generation`, the coordinator; `reconnecting`, true once a break in
+ *   the connection has lasted two seconds; and `reconnect`, for the button that
+ *   looks for the reply again after an error.
  */
 export function useChatGeneration({
   baseURL,
@@ -163,7 +187,11 @@ export function useChatGeneration({
       asking.current = attempt;
       void transport
         .find(chatId, attempt.signal)
-        .catch(() => null)
+        .catch((error) => {
+          if (!attempt.signal.aborted)
+            noteErrorKind("chat", "could not look for a running reply", error);
+          return null;
+        })
         .then((state) => {
           if (asking.current !== attempt) return;
           asking.current = null;
@@ -171,7 +199,7 @@ export function useChatGeneration({
           if (state.active && state.streamId) {
             void latest.current
               .resumeStream({ body: { streamId: state.streamId } })
-              .catch(() => undefined);
+              .catch((error) => noteErrorKind("chat", "could not go on with a running reply", error));
             return;
           }
           ended.current = state;

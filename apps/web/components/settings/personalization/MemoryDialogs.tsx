@@ -5,6 +5,7 @@ import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { Dialog } from "@base-ui/react/dialog";
 import { Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,6 +28,20 @@ import {
   SettingsNotice,
 } from "../SettingsRows";
 
+/**
+ * The dialog to add a memory or change one: the text, and a short name for it.
+ *
+ * @remarks
+ * The fields are filled once, when the dialog opens, so the parent has to mount
+ * it anew for another memory. An unchanged memory can't be saved. An error
+ * disappears with the next change.
+ *
+ * A failure is noted without the memory's text or name, and shown. The dialog
+ * then stays open with what was typed.
+ *
+ * @param props.memory - The memory to change, or null for a new one.
+ * @param props.onOpenChange - Called with false when the dialog should close.
+ */
 export function MemoryDialog({
   memory,
   onOpenChange,
@@ -59,6 +74,7 @@ export function MemoryDialog({
       }
       onOpenChange(false);
     } catch (cause) {
+      noteErrorKind("personalization", "saving a memory failed", cause);
       setError(
         getErrorMessage(
           cause,
@@ -156,6 +172,11 @@ export function MemoryDialog({
   );
 }
 
+/**
+ * The button that deletes one memory, with its question. The dialog closes only
+ * once the memory is gone. A failure is noted, without the memory's name, and
+ * shown in the dialog.
+ */
 export function DeleteMemoryButton({ memory }: { memory: Memory }) {
   const { t } = useTranslation();
   const deleteMemory = useDeleteMemory();
@@ -213,6 +234,7 @@ export function DeleteMemoryButton({ memory }: { memory: Memory }) {
                   });
                   setOpen(false);
                 } catch (cause) {
+                  noteErrorKind("personalization", "deleting a memory failed", cause);
                   setError(
                     getErrorMessage(
                       cause,
@@ -233,6 +255,16 @@ export function DeleteMemoryButton({ memory }: { memory: Memory }) {
   );
 }
 
+/**
+ * The button that deletes all memories, with its question.
+ *
+ * The parent does the deleting, so that it can react to it. Here is only the
+ * dialog, which closes when the parent is done, and notes and shows its error
+ * when it isn't.
+ *
+ * @param props.pending - Whether the parent is deleting now.
+ * @param props.onClear - Deletes all of them, and rejects if that fails.
+ */
 export function ClearMemoriesButton({
   pending,
   onClear,
@@ -282,6 +314,7 @@ export function ClearMemoriesButton({
                   await onClear();
                   setOpen(false);
                 } catch (cause) {
+                  noteErrorKind("personalization", "clearing the memories failed", cause);
                   setError(
                     getErrorMessage(
                       cause,

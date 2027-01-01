@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { VoiceCapability } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
@@ -178,6 +179,26 @@ function needsApiKey(capability: CapabilityDraft): boolean {
   );
 }
 
+/**
+ * The settings of one service: web search, reading aloud, or understanding
+ * speech. Who provides it, and the address, key, model and voice that this
+ * needs.
+ *
+ * @remarks
+ * There are two copies. `draft` is what the form shows, and `saved` is what the
+ * server has. The second one is needed for the key: it belongs to one provider,
+ * so after changing the search provider the form may only say that a key is
+ * saved when it's the saved provider again.
+ *
+ * Another provider also gets the model and the voice that fit it, because one
+ * provider's names mean nothing to the other.
+ *
+ * The test uses the form as it is, before saving. Its result is shown only
+ * while the form is still the one that was tested; every change makes a new
+ * draft.
+ *
+ * @param props.capability - The saved settings, read once when the page opens.
+ */
 function CapabilitySection({
   capability,
 }: {
@@ -201,6 +222,11 @@ function CapabilitySection({
   // Results belong to the submitted draft, even if it changes during a request.
   const showTestResult = testCapability.variables === draft;
 
+  /**
+   * Saves the form and takes over what the server returns, which has the key
+   * only as "is set". A failure is noted with the name of the service, and
+   * shown; the form keeps the changes.
+   */
   async function save() {
     try {
       const { capability: updated } = await updateCapability.mutateAsync(
@@ -210,6 +236,7 @@ function CapabilitySection({
       setSaved(updated);
       toast.success({ title: t(`services.capabilities.${draft.id}.updatedTitle`) });
     } catch (error) {
+      noteErrorKind("settings", "saving a service failed", error, { service: draft.id });
       toast.error({
         title: t(`services.capabilities.${draft.id}.updateErrorTitle`),
         description: getErrorMessage(error, t("services.errors.updateUnchanged")),

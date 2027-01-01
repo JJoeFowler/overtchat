@@ -36,6 +36,7 @@ import {
   type AgentRewindCapabilities,
   type AgentTranscriptItem,
 } from "@overtchat/shared/agent-presentation";
+import { noteError } from "@overtchat/shared/diagnostics";
 import type {
   AgentRewindMode,
   AgentRuntimeSnapshot,
@@ -127,6 +128,47 @@ function rowSpacing(
   return 18;
 }
 
+/**
+ * The conversation of an agent session: messages, folded work, plans, changes,
+ * the run's status, and a question if the agent has one. Without any of these,
+ * a sentence says that the conversation is empty.
+ *
+ * **What it draws.** The messages become rows, and the steps of a finished turn
+ * are folded into one line that the person can open. See `unsettled` for when a
+ * turn counts as finished. `expandedTurns` holds which are open. It lives here
+ * and not in the rows, because a row that leaves the screen loses its state.
+ *
+ * **Speed.** A running agent sends many updates a second. Rows keep their
+ * identity as long as their content is the same, and get callbacks that never
+ * change: these read the newest handlers from a ref when they are called. So an
+ * update redraws only the row that is growing.
+ *
+ * **Position.** The list is upside down, so its offset 0 is the newest content.
+ *
+ * - `following` says whether the reader is at the newest content. While it is
+ *   true, new content keeps the list at the end. Their scrolling changes it,
+ *   the button back sets it, and after a row was opened it is worked out again
+ *   from where the list then stands.
+ * - A screen reader scrolls without the events of a finger. While one is on,
+ *   every scroll therefore counts as the reader's. If the phone can't say
+ *   whether one is on, that is noted, and it counts as off until the phone
+ *   reports a change.
+ * - A row that is opened keeps its top edge in place for 600 ms, the time in
+ *   which its new content is measured (`holdRow`, `onCellLayout`).
+ * - A button leads back once the newest content is clearly out of view.
+ *
+ * **Older messages** load when the reader comes near the oldest one. After an
+ * error they load only by the button, so that a failing server isn't asked
+ * again and again.
+ *
+ * @param speech - The shared reader for reading messages aloud.
+ * @param history - Older messages and how to load them; left out where there
+ *   are none to load.
+ * @param snapshot - The session's latest state.
+ * @param question - The agent's open question, drawn after the newest message.
+ * @param disabled - Whether actions on messages are locked, for example while
+ *   the session isn't connected.
+ */
 export function AgentTranscript({
   speech,
   history,
@@ -167,6 +209,10 @@ export function AgentTranscript({
     () => projectAgentTranscript(snapshot.messages, t, locale),
     [snapshot.messages, t, locale],
   );
+  // Whether the last turn isn't over. Its work then stays unfolded, and its
+  // buttons wait unless the turn already has its footer. A question, an error
+  // or a compaction counts as not over too, although the agent isn't running
+  // then.
   const unsettled =
     snapshot.status !== "idle" ||
     Boolean(
@@ -194,6 +240,7 @@ export function AgentTranscript({
   // Rows receive stable callbacks; the latest handlers are read when invoked.
   const handlers = useRef({ onImplementPlan, onFork, onRewind, play: speech.play });
   useLayoutEffect(() => {
+    // After every drawing, before anything can be tapped.
     handlers.current = { onImplementPlan, onFork, onRewind, play: speech.play };
   });
   const implementPlan = useCallback(
@@ -229,8 +276,8 @@ export function AgentTranscript({
 
   const list = useRef<FlatList<AgentTranscriptItem>>(null);
   const offset = useRef(0);
-  // Whether the reader is at the newest content. Only the reader's own
-  // scrolling changes this; position keeping and jumps move the list for them.
+  // Whether the reader is at the newest content, within `FOLLOW_THRESHOLD`.
+  // Position keeping moves the list without changing this.
   const following = useRef(true);
   const userScrolling = useRef(false);
   // Screen readers scroll without drag events, so every scroll is the reader's.
@@ -241,7 +288,7 @@ export function AgentTranscript({
       .then((enabled) => {
         if (mounted) screenReader.current = enabled;
       })
-      .catch(() => {});
+      .catch((error) => noteError("agents", "could not ask for the screen reader", error));
     const subscription = AccessibilityInfo.addEventListener(
       "screenReaderChanged",
       (enabled) => {
@@ -302,6 +349,8 @@ export function AgentTranscript({
     [holdRow],
   );
 
+  // For the button, and for a message just sent. For the 600 ms of the
+  // animation, `onScroll` doesn't also move the list.
   const jumpToLatest = useCallback((animated = true) => {
     disclosure.current = null;
     following.current = true;
@@ -312,6 +361,8 @@ export function AgentTranscript({
     if (followSignal) jumpToLatest();
   }, [followSignal, jumpToLatest]);
 
+  // Remembers the place, shows the button back when it is far enough away, and
+  // decides whether the scrolling was the reader's.
   const onScroll = useCallback(
     ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
       const y = nativeEvent.contentOffset.y;
@@ -333,6 +384,8 @@ export function AgentTranscript({
     },
     [],
   );
+  // A finger or its momentum has the list now, so a row that is held in place
+  // is let go.
   const beginUserScroll = useCallback(() => {
     if (dragEnd.current !== null) cancelAnimationFrame(dragEnd.current);
     dragEnd.current = null;
@@ -343,6 +396,8 @@ export function AgentTranscript({
     userScrolling.current = false;
     following.current = offset.current <= FOLLOW_THRESHOLD;
   }, []);
+  // Each row reports its place here after it was laid out. If it is the row
+  // being held, the list moves by as much as the row's top did.
   const onCellLayout = useCallback((key: string, y: number, height: number) => {
     cellTops.current.set(key, y + height);
     const pending = disclosure.current;
@@ -352,6 +407,9 @@ export function AgentTranscript({
     if (Math.abs(target - offset.current) > 1)
       list.current?.scrollToOffset({ offset: target, animated: false });
   }, []);
+  // Called when the reader comes near the oldest message, which can happen
+  // several times before an answer. So it asks only if there is more, nothing
+  // is loading, and the last try didn't fail.
   const loadOlder = useCallback(() => {
     if (history?.hasOlder && !history.loading && !history.error) history.load();
   }, [history]);
@@ -359,9 +417,11 @@ export function AgentTranscript({
   const trailing = items.at(-1);
   const compacting = snapshot.state.isCompacting;
   const turnStartedAt = snapshot.activeTurn?.startedAt ?? null;
-  // The timer belongs to the turn, so it leads the turn's rows from start to end.
+  // The timer belongs to the turn, so it leads the turn's rows from start to
+  // end. While the turn has no row yet, it stands at the end of the list.
   const runHeaderVisible = active && !compacting && !question;
   // The last group of a running turn is the turn's live row whenever it can be.
+  // "Thinking" is only written below when there is no such row.
   const liveActivity =
     trailing?.type === "activity" && agentActivityIsLive(trailing.entries);
   const runLabel = compacting
@@ -369,6 +429,9 @@ export function AgentTranscript({
     : active && !liveActivity
       ? t("agents.activity.thinking")
       : null;
+  // The list is upside down, so its header is what stands below the newest
+  // message: the timer, a question or what the agent is doing, and last an
+  // error.
   const header = (
     <View style={styles.tail}>
       {runHeaderVisible && activeTurnStart >= items.length && (

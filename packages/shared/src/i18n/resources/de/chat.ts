@@ -196,6 +196,7 @@ export const chat = {
     handOffToAgent: "An Agenten übergeben",
     routedTo: "Beantwortet von {{model}}",
     handOffFailed: "Übergabe an den Agenten fehlgeschlagen",
+    handOffTooLong: "Dieser Chat ist zu lang, um ihn im Browser zu übergeben.",
     handOffMessageMissing:
       "Diese Antwort ist nicht mehr verfügbar. Versuche es erneut.",
     handOffNoAgents: "Keine Agenten-Arbeitsbereiche verfügbar",
@@ -823,6 +824,7 @@ export const chat = {
     cameraPermissionRequired: "Kameraberechtigung erforderlich",
     photoLibraryPermissionRequired:
       "Berechtigung für die Fotobibliothek erforderlich",
+    pickerFailed: "Kamera oder Dateien konnten nicht geöffnet werden",
     openProject: "Projekt {{name}} öffnen",
     chatError: "Chat-Fehler",
     refreshMessagesFailed: "Nachrichten konnten nicht aktualisiert werden",

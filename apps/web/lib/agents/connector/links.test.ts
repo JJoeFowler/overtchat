@@ -15,6 +15,9 @@ vi.mock("@/lib/db/hostConnectors", () => ({
 }));
 
 import { syncMachineLinks } from "./links";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 describe("syncMachineLinks", () => {
   beforeEach(() => {
@@ -54,9 +57,29 @@ describe("syncMachineLinks", () => {
     expect(mocks.request).not.toHaveBeenCalled();
   });
 
+  /**
+   * Callers don't wait for this function or handle its failure, so a rejection
+   * would end up as one that nobody handled. The note is what tells later why a
+   * machine wasn't linked.
+   */
   it("leaves a connector that is away for its return", async () => {
+    // Arrange: the connector supports links, so it is asked, but it can't be
+    // reached.
     mocks.request.mockRejectedValue(new Error("offline"));
 
+    // Act and Assert: the function ends normally although the request failed.
     await expect(syncMachineLinks("hub")).resolves.toBeUndefined();
+    // Assert: the reason is this server's own, so the log has its full words.
+    expectNote(notes, "agents", "telling a connector its machines failed", {
+      connectorId: "hub", error: "Error: offline",
+    });
+  });
+
+  /** Nobody waits for this, so an error that gets out is an unhandled one. */
+  it("notes a list that could not be read from the database", async () => {
+    mocks.listLinkedSshAliases.mockImplementationOnce(() => { throw new Error("database is locked"); });
+    await expect(syncMachineLinks("hub")).resolves.toBeUndefined();
+    expectNote(notes, "agents", "telling a connector its machines failed", { connectorId: "hub" });
+    expect(mocks.request).not.toHaveBeenCalled();
   });
 });

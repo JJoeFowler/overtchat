@@ -1,4 +1,5 @@
 import "server-only";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { APP_VERSION } from "@/lib/version";
 
 const RELEASE_MANIFEST_URL = "https://overtchat.com/install-manifest.json";
@@ -56,6 +57,16 @@ function manifestVersion(value: unknown): string | null {
   return parseVersion(manifest.appVersion) ? manifest.appVersion.trim() : null;
 }
 
+/**
+ * Asks the project's website for the newest version. It waits for five seconds
+ * at most.
+ *
+ * A failure is noted in the log, so that the administrator can see why no
+ * update is offered. An answer with an error status or in another form isn't
+ * noted.
+ *
+ * @returns The version, or null when it isn't known. Never rejects.
+ */
 async function fetchLatestVersion(): Promise<string | null> {
   try {
     const response = await fetch(RELEASE_MANIFEST_URL, {
@@ -65,7 +76,8 @@ async function fetchLatestVersion(): Promise<string | null> {
     });
     if (!response.ok) return null;
     return manifestVersion(await response.json());
-  } catch {
+  } catch (error) {
+    noteErrorKind("updates", "checking for a new version failed", error);
     return null;
   }
 }

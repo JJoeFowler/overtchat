@@ -3,6 +3,9 @@ import {
   waitForSignInApproval,
   type SignInApprovalState,
 } from "@overtchat/shared";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const pending: SignInApprovalState = {
   status: "pending",
@@ -50,6 +53,9 @@ describe("waitForSignInApproval", () => {
       }),
     ).rejects.toThrow("offline");
     expect(failing).toHaveBeenCalledTimes(3);
+    // A sign-in that gives up must leave a trace of why the server couldn't be
+    // reached.
+    expectNote(notes, "auth", "asking for a sign-in approval failed", { error: "Error" });
   });
 
   it("stops when the sign-in screen goes away", async () => {

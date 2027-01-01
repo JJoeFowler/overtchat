@@ -11,6 +11,7 @@ import {
   type DocumentOutput,
 } from "@overtchat/shared";
 import { FolderCheck, FolderPlus, Loader2 } from "lucide-react";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { apiUrl } from "@/lib/api-url";
@@ -70,6 +71,19 @@ function sourceFilename(source: SaveToProjectSource): string {
     : source.file.name;
 }
 
+/**
+ * The button itself, once it's clear that there is a project to save to. It is
+ * a component of its own so that the project's files are fetched only then.
+ *
+ * @remarks
+ * The icon says whether the project has it already. If another file there has
+ * the same name, regardless of capitals, a dialog asks whether to replace it or
+ * keep both. The button is off until the project's files are known, because
+ * without them that question couldn't be asked.
+ *
+ * @param props.source - The document or file to save.
+ * @param props.target - The project, and the chat that it comes from.
+ */
 function SaveButton({
   source,
   target,
@@ -117,6 +131,19 @@ function SaveButton({
     return json.url.slice(json.url.lastIndexOf("/") + 1);
   }
 
+  /**
+   * Saves to the project, and removes the old file when replacing.
+   *
+   * A document is uploaded first; a file of the chat is on the server already.
+   * If the file with that name in the project is exactly this one, a message
+   * only says so and nothing is linked. The new file is linked before the old
+   * one is removed, so that a failure in between leaves two files and never
+   * none. In that case an error is shown although the new file has been saved.
+   * A failure is noted without the file's name. The list of files is fetched
+   * again in any case.
+   *
+   * @param mode - `replace` also removes the file with the same name.
+   */
   async function save(mode: "add" | "replace") {
     setConflictOpen(false);
     setSaving(true);
@@ -146,6 +173,7 @@ function SaveButton({
         },
       });
     } catch (err) {
+      noteErrorKind("projects", "saving to a project failed", err);
       toast.error({
         title: t("projects.saveToProject.toast.saveError", { filename }),
         description: getErrorMessage(err, t("projects.saveToProject.errors.saveFallback")),

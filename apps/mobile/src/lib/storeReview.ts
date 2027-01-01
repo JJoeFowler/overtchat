@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { noteError } from "@overtchat/shared/diagnostics";
 import { AppState, Platform } from "react-native";
 import * as Application from "expo-application";
 import Constants from "expo-constants";
@@ -79,18 +80,34 @@ export function isReviewDue(
   return now - askedAt >= REPEAT_MS && askedVersion !== version;
 }
 
-/** Counts a chat reply that ended by itself, not one the person stopped. */
+/**
+ * Counts a chat reply that ended by itself, not one the person stopped. The
+ * counts, on the phone only, decide when to ask for a rating.
+ *
+ * A failure is noted, and that reply goes uncounted. One reason is an iPhone
+ * that is locked while a reply ends, because its keychain is closed then.
+ *
+ * @param succeeded - Whether the reply arrived. One that failed isn't counted,
+ *   but its time is kept, as nobody is asked for a rating soon after.
+ */
 export function recordReply(succeeded: boolean) {
   try {
     save(withReply(read(), succeeded, Date.now()));
-  } catch {
+  } catch (error) {
+    noteError("app", "could not count a reply for the rating", error);
     // The keychain is closed while the phone is locked. One reply goes uncounted.
   }
 }
 
 /**
- * Counts an agent's turn the first time its result is seen. True when it was
- * new and completed.
+ * Counts an agent's turn the first time its result is seen. The end of the
+ * latest turn seen is kept, and a turn that ended no later has been counted
+ * already. A failed turn counts like a failed reply. A stopped one is only
+ * marked as seen, since it says nothing about how well the app works.
+ *
+ * @param turn - How and when the turn ended.
+ * @returns True when it was new and completed, which makes this a good moment
+ *   to ask. False also when storage can't be used, which is noted.
  */
 export function recordAgentTurn(turn: AgentTurnSummary): boolean {
   try {
@@ -103,14 +120,22 @@ export function recordAgentTurn(turn: AgentTurnSummary): boolean {
         : withReply(seen, turn.outcome === "completed", turn.endedAt),
     );
     return turn.outcome === "completed";
-  } catch {
+  } catch (error) {
+    noteError("app", "could not count an agent turn for the rating", error);
     return false;
   }
 }
 
 /**
  * Asks the system for its rating prompt when one is due. The system decides
- * whether to show it and never says, so asking is what counts.
+ * whether to show it and never says, so asking is what counts, and it is saved
+ * before the prompt is requested.
+ *
+ * `isReviewDue` decides first, from the age of the installation, the counts, a
+ * recent failure and the last time somebody was asked. Then the system is asked
+ * whether it has such a prompt at all, which TestFlight and an Android phone
+ * without the Play Store don't. Any failure is noted and nothing else happens,
+ * because a rating is never worth an error message.
  */
 export async function requestReviewIfDue() {
   try {
@@ -124,7 +149,8 @@ export async function requestReviewIfDue() {
     if (!(await StoreReview.isAvailableAsync())) return;
     save({ ...history, askedAt: now, askedVersion: version });
     await StoreReview.requestReview();
-  } catch {
+  } catch (error) {
+    noteError("app", "could not ask for a rating", error);
     // A rating prompt is never worth an error.
   }
 }

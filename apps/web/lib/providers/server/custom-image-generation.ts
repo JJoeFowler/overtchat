@@ -1,4 +1,5 @@
 import "server-only";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import {
   customImageOptions,
   customImageSize,
@@ -7,7 +8,29 @@ import { assertFetchedImageContent } from "@/lib/image-content";
 import { MAX_BYTES_IMAGE } from "@/lib/extract";
 import type { ImageConnection } from "./image-generation";
 
-/** Synchronous OpenAI Images contract; never fetch provider-returned URLs. */
+/**
+ * Makes or edits an image with a server that speaks OpenAI's Images format, in
+ * one request that waits for the result.
+ *
+ * A new image is asked for with JSON. An edit goes to another address as a
+ * form, because the reference images travel as files. Options that an
+ * administrator added go along, but can't replace the app's own fields.
+ *
+ * One image has to come back, inside the answer, as Base64 or as a `data:`
+ * address. A web address is refused and never opened, and redirects are
+ * refused, too. An answer that can't be read, such as one that isn't JSON, is
+ * noted in the log.
+ *
+ * @param connection - The address, the key and the image options from the
+ *   models page.
+ * @param input - What to draw, and the images to change. None for a new image.
+ * @param fetcher - Sends the request.
+ * @param signal - Stops the request.
+ * @returns The image with its type and the tokens it used. The cost is never
+ *   known from here.
+ * @throws {Error} When the server can't edit, refuses, can't be reached, or
+ *   sends anything but one image.
+ */
 export async function runCustomImageProvider(
   connection: ImageConnection,
   input: { prompt: string; references: Uint8Array[] },
@@ -60,6 +83,7 @@ export async function runCustomImageProvider(
   try {
     payload = await response.json();
   } catch (error) {
+    noteErrorKind("images", "reading the image provider's answer failed", error);
     if (error instanceof SyntaxError)
       throw new Error("The image provider returned invalid JSON.");
     throw error;

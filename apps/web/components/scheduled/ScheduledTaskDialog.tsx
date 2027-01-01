@@ -15,6 +15,7 @@ import {
   type ScheduledTaskDraft,
   type TaskScheduleFrequency,
 } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button } from "@/components/ui/button";
 import {
   Combobox,
@@ -73,7 +74,21 @@ function timeZones(current: string): string[] {
   return [...new Set([current, browserTimeZone(), "UTC", ...supported])];
 }
 
-/** Creates a task, or edits the one given. Mount it only while it is open. */
+/**
+ * Creates a task, or edits the one given. Mount it only while it is open.
+ *
+ * @remarks The form shows `edited` once something was changed, and the starting
+ *   values before that. That way the default model can still appear when the
+ *   list of models arrives after the dialog, without overwriting anything the
+ *   person has entered. If the task's model no longer exists, the field looks
+ *   as if none was chosen. The check before saving doesn't notice it, since the
+ *   old id is still in the draft. Every change clears the last error.
+ *
+ * The dialog can't be closed while it saves.
+ *
+ * @param props.task - The task to edit, or null for a new one.
+ * @param props.onClose - Called after saving and when the person cancels.
+ */
 export function ScheduledTaskDialog({
   task,
   onClose,
@@ -121,6 +136,13 @@ export function ScheduledTaskDialog({
     models !== undefined &&
     !models.some((model) => model.id === draft.modelConfigId);
 
+  /**
+   * Checks the form, saves the task, and closes the dialog.
+   *
+   * The first problem is shown and nothing is sent. The name and the
+   * instructions lose the spaces around them. A failure is noted without the
+   * task's content and shown in the dialog, which keeps what was entered.
+   */
   async function save(event: React.FormEvent) {
     event.preventDefault();
     const problem = taskDraftProblem(draft, t);
@@ -154,6 +176,7 @@ export function ScheduledTaskDialog({
       }
       onClose();
     } catch (cause) {
+      noteErrorKind("scheduled", "saving a task failed", cause);
       setError(getErrorMessage(cause, t("scheduled.errors.saveFailed")));
     }
   }

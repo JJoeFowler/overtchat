@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FileUIPart } from "ai";
 import { useTranslation } from "react-i18next";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import {
   type AttachmentCategory,
   type AttachmentMeta,
@@ -162,6 +163,7 @@ export function useChatAttachments() {
         ),
       );
     } catch (err) {
+      noteErrorKind("uploads", "uploading a file failed", err, { size: file.size, mediaType: file.type });
       const message = err instanceof Error ? err.message : t("chat.composer.uploadFailed");
       setAttachments((prev) =>
         prev.map((a) =>

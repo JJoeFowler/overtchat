@@ -25,6 +25,7 @@ import {
   agentProviderMetadata,
   type AgentProviderId,
 } from "@overtchat/agent-bridge";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { RenameAgentSessionDialog } from "@/components/agents/AgentSessionDialogs";
 import { useSidebar } from "@/components/sidebar-context";
 import { toast } from "@/components/ui/toast";
@@ -102,6 +103,25 @@ export function AgentSessionRowMenu({
   );
 }
 
+/**
+ * The actions of one session in its row's menu: mark read or unread, pin,
+ * rename, start another session in the same workspace, copy the path or the
+ * session's id, and open it in a new tab.
+ *
+ * @remarks
+ * It's a component of its own so that its hooks run only while a menu is open.
+ * The list can have many rows, and each would otherwise pay for them.
+ *
+ * Actions the session or its agent doesn't support are left out. Renaming only
+ * announces which session is meant; the dialog lives in AgentSessionRenameHost,
+ * because this row can disappear while it is open. Starting another session and
+ * renaming close the phone's drawer first. "Open in new tab" stands in for the
+ * browser's own menu, which this one replaces. It's missing in the desktop app,
+ * whose own menu didn't have it and whose windows only open pages that the
+ * server serves.
+ *
+ * @param props.entry - The session with its workspace group and its state.
+ */
 function MenuItems({ entry }: { entry: AgentAttentionItem }) {
   const { t } = useTranslation();
   const router = useRouter();
@@ -113,6 +133,10 @@ function MenuItems({ entry }: { entry: AgentAttentionItem }) {
   const unseen = agentSessionHasUnseenTurn(session);
   const pinned = agentSessionIsPinned(session);
 
+  /**
+   * Copies a path or an id and shows the message that the caller chose for the
+   * result. A refusal by the browser is noted.
+   */
   async function copy(
     value: string,
     successTitle: string,
@@ -121,7 +145,8 @@ function MenuItems({ entry }: { entry: AgentAttentionItem }) {
     try {
       await clipboardWriteText(value);
       toast.success({ title: successTitle });
-    } catch {
+    } catch (error) {
+      noteErrorKind("clipboard", "copying failed", error);
       toast.error({ title: errorTitle });
     }
   }

@@ -3,8 +3,18 @@
 import { useEffect, useState } from "react";
 import type { TFunction } from "i18next";
 import type { DesktopUpdateState } from "@overtchat/shared/desktop";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { desktopBridge } from "@/lib/desktop";
 
+/**
+ * The state of the desktop app's own update, kept up to date.
+ *
+ * It listens first and then asks for the current state. A change can arrive
+ * before the answer, and then the answer is older and is ignored. A failed
+ * question is noted in the log, and the next change still arrives.
+ *
+ * @returns The state. Null in a browser, and until the app has answered.
+ */
 export function useDesktopUpdate(): DesktopUpdateState | null {
   const [state, setState] = useState<DesktopUpdateState | null>(null);
   useEffect(() => {
@@ -18,7 +28,8 @@ export function useDesktopUpdate(): DesktopUpdateState | null {
     });
     void bridge.getUpdateState().then((next) => {
       if (active && !receivedEvent) setState(next);
-    }).catch(() => {
+    }).catch((error) => {
+      noteErrorKind("desktop", "reading the update state failed", error);
       // The app can be closing; a later state event will refresh the UI.
     });
     return () => { active = false; unsubscribe(); };

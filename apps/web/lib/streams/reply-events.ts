@@ -1,5 +1,6 @@
 import "server-only";
 import { after } from "next/server";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 
 // A reply is a job in this process, not a response to one request. The
 // generation publishes its events here as it produces them, whoever is or is
@@ -42,9 +43,19 @@ export const KEPT_AFTER_END_MS = 5 * 60_000;
 
 /**
  * Reads the generation's event frames to the end and keeps them for readers,
- * during the reply and for `KEPT_AFTER_END_MS` after it. Resolves when the
- * reply has ended. Never rejects: a failed source ends the reply, and what
- * happened is recorded with the generation.
+ * during the reply and for `KEPT_AFTER_END_MS` after it.
+ *
+ * After each frame, and once more at the end, all waiting readers are woken.
+ * When the time is up, the reply is dropped from memory, unless a newer one has
+ * taken its ID.
+ *
+ * A failed source ends the reply. What happened is recorded with the
+ * generation, and the log gets how many events came before, which shows how far
+ * the reply got.
+ *
+ * @param streamId - The reply's ID, under which readers ask for it.
+ * @param frames - The events as text, ready to be sent.
+ * @returns Resolves when the reply has ended. Never rejects.
  */
 export async function publishReply(
   streamId: string,
@@ -64,6 +75,7 @@ export async function publishReply(
       wake();
     }
   } catch (error) {
+    noteErrorKind("chat", "a reply's stream failed", error, { streamId, events: reply.events.length });
     console.warn("[reply-events] the reply ended with a stream failure", error);
   } finally {
     reply.ended = true;
@@ -77,14 +89,19 @@ export async function publishReply(
 
 /**
  * Ties the work to the request that started the reply. A reply the server
- * starts itself, such as a scheduled task, has no request; this long-lived
- * process finishes the work either way.
+ * starts itself, such as a scheduled task, has no request, and `after` throws
+ * then. This long-lived process finishes the work either way.
+ *
+ * Without a request nobody would notice a failure of the work, so it is noted
+ * in the log here.
+ *
+ * @param work - What still has to finish.
  */
 export function keepReplyAlive(work: Promise<unknown>): void {
   try {
     after(work);
   } catch {
-    void work.catch(() => undefined);
+    void work.catch((error) => noteErrorKind("chat", "a reply's work failed", error));
   }
 }
 

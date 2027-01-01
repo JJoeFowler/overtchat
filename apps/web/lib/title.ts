@@ -1,6 +1,7 @@
 import "server-only";
 import { generateText, type UIMessage } from "ai";
 import { CHAT_TITLE_TIMEOUT_MS } from "@overtchat/shared";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { stripCitationMarkers } from "@/lib/citations";
 import { getChat, getChatTitleContext, setTitleIfNull } from "@/lib/db/chats";
 import { tryRecordGenerationUsage } from "@/lib/db/generationUsage";
@@ -75,6 +76,23 @@ export async function awaitedChatTitle(
   return (await getChat(chatId, userId))?.title?.trim() || null;
 }
 
+/**
+ * Asks a model for a chat's title and saves it. A chat that already has one, or
+ * whose first message has no text, is left alone.
+ *
+ * 1. Takes the model that an administrator set for such tasks, or else the
+ *    chat's own.
+ * 2. Asks it once, with a time limit.
+ * 3. Records what it cost, if the provider says how many tokens were used.
+ * 4. Cleans the answer up and saves it, unless the chat got a title meanwhile,
+ *    for example from the person.
+ *
+ * A failure is noted in the log, and the server's console gets the whole error.
+ * The chat stays without a title then, and its reply isn't affected.
+ *
+ * @param input - The chat, its owner, and the chat's own model.
+ * @returns The title that was saved, or null. Never rejects.
+ */
 async function generateChatTitle({
   chatId,
   userId,
@@ -159,6 +177,7 @@ async function generateChatTitle({
     const title = cleanGeneratedTitle(result.text);
     return title ? await setTitleIfNull(chatId, title) : null;
   } catch (err) {
+    noteErrorKind("chat", "making a title failed", err, { chatId });
     console.error("[title-generation]", err);
     return null;
   }

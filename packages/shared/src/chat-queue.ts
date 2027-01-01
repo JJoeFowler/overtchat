@@ -1,3 +1,4 @@
+import { noteErrorKind } from "./note-error-kind";
 import { i18n } from "./i18n/i18n";
 import type { FileUIPart } from "ai";
 
@@ -156,6 +157,29 @@ export class ChatMessageQueue {
     this.drain();
   }
 
+  /**
+   * Sends one of the waiting messages at once, in place of the reply that is
+   * being written.
+   *
+   * First it lets the transport stop the reply, and waits until that is done.
+   * Then the message moves to the front, the queue goes on even if it was
+   * paused, and `drain` sends it like any other. The queue counts as free right
+   * away, without waiting for the chat to say so, because the transport only
+   * returns once nothing runs any more.
+   *
+   * Whatever the queue was doing before is given up, except for another "Send
+   * now" whose reply is still being stopped: a second press must not stop
+   * twice. Each step checks that this operation is still the current one, as
+   * somebody can press Stop or leave the chat while the server is asked.
+   *
+   * If stopping fails, the queue is paused and says so. The messages stay in
+   * it, in their old order, so nothing is lost and nothing goes out by
+   * surprise.
+   *
+   * @param id - the message. If it isn't waiting any more, nothing happens.
+   * @returns when the reply has been stopped, or that has failed. The message
+   *   itself may still be on its way. It never throws.
+   */
   async sendNow(id: string) {
     const transport = this.transport;
     if (
@@ -185,7 +209,8 @@ export class ChatMessageQueue {
       });
       this.immediateId = id;
       this.busy = false;
-    } catch {
+    } catch (error) {
+      noteErrorKind("chat", "stopping a reply to send another message failed", error);
       if (this.operation === operation)
         this.update({
           paused: true,
@@ -200,6 +225,29 @@ export class ChatMessageQueue {
     }
   }
 
+  /**
+   * Sends the first waiting message, if nothing stands in its way. Everything
+   * that could clear the way calls it, so it can come at any time and does
+   * nothing if it isn't needed: when no chat is attached, nothing waits, a
+   * reply or another operation runs, the queue is paused, or a message is being
+   * edited, whose turn it could be.
+   *
+   * It has two phases. While "preparing", the transport makes sure that the
+   * reply before has ended, and the message is still in the list, where it can
+   * be edited or removed. If the transport says that the reply before failed or
+   * was stopped, the queue pauses and leaves it to the person. While "sending",
+   * the message has left the list, since from now on it could reach the server.
+   *
+   * A message that was sent with nothing in the way is shown in the chat before
+   * it has arrived (`preview`). As soon as the transport finds that it has to
+   * wait after all, the preview goes away, and the message is seen in the
+   * queue.
+   *
+   * If anything fails, the error is noted, and the queue pauses with a text for
+   * the person. A message that has left the list by then isn't put back. At the
+   * end the next message gets its turn. If another operation has taken over in
+   * the meantime, neither happens, and only the note is written.
+   */
   private drain() {
     const transport = this.transport;
     const message = this.state.messages[0];
@@ -244,7 +292,8 @@ export class ChatMessageQueue {
       this.immediateId = null;
       await transport.send(message);
     })()
-      .catch(() => {
+      .catch((error) => {
+        noteErrorKind("chat", "sending a queued message failed", error);
         if (this.operation === operation)
           this.update({
             paused: true,

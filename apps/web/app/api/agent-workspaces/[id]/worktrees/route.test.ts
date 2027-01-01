@@ -30,6 +30,9 @@ vi.mock("@/lib/agents/connector/broker", () => ({
 }));
 
 import { POST } from "./route";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const context = { params: Promise.resolve({ id: "workspace" }) };
 const target = { transport: "ssh", alias: "devbox", shellMode: "login" };
@@ -136,7 +139,15 @@ describe("agent workspace worktree creation route", () => {
     );
   });
 
+  /**
+   * A worktree that isn't a workspace can't be seen or removed in OvertChat, so
+   * it must not stay behind. The note keeps the reason for later, since the
+   * worktree itself is gone.
+   */
   it("deletes the new worktree when it cannot be added as a workspace", async () => {
+    // Arrange: creating the worktree works, and setting up its agent reports a
+    // failure without throwing. That is the case in which a route could easily
+    // answer with success.
     mocks.findOwnedAgentWorkspaceForTargetProvider.mockResolvedValueOnce(null);
     mocks.provisionAgentWorkspace.mockResolvedValueOnce({
       providers: 1,
@@ -144,8 +155,12 @@ describe("agent workspace worktree creation route", () => {
       refreshed: 0,
       failures: [{ provider: "codex", message: "codex is not installed" }],
     });
+    // Act: an ordinary, valid request, so that only the setup can fail.
     const response = await POST(post({ base: { kind: "local", name: "main" }, branch: "topic" }), context);
 
+    // Assert: the person gets the agent's reason, the last request removes
+    // exactly the new folder, and the log has the same reason with the
+    // workspace's id.
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: "codex is not installed" });
     expect(mocks.daemonRequest).toHaveBeenLastCalledWith("connector", {
@@ -153,15 +168,27 @@ describe("agent workspace worktree creation route", () => {
       target,
       path: worktree.path,
     });
+    expectNote(notes, "agents", "adding the workspace of a new worktree failed", {
+      workspaceId: "workspace", error: "Error: codex is not installed",
+    });
   });
 
+  /**
+   * Two ways to fail before a worktree exists. Git's own words must reach the
+   * person, because they say what to change, and a name that Git could read as
+   * an option, such as "-x", must never reach the machine.
+   */
   it("relays Git errors and rejects malformed input before reaching the host", async () => {
+    // Arrange, Act and Assert: the machine refuses the new branch. The reason
+    // is passed on as it is, and nothing is set up.
     mocks.daemonRequest.mockRejectedValueOnce(new Error("A branch named topic already exists."));
     const failed = await POST(post({ base: { kind: "local", name: "main" }, branch: "topic" }), context);
     expect(failed.status).toBe(400);
     await expect(failed.json()).resolves.toEqual({ error: "A branch named topic already exists." });
     expect(mocks.provisionAgentWorkspace).not.toHaveBeenCalled();
 
+    // Then three bodies that must be refused here: nothing at all, a base of an
+    // unknown kind, and a branch name that starts with a dash.
     mocks.daemonRequest.mockClear();
     for (const body of [
       {},
@@ -170,7 +197,12 @@ describe("agent workspace worktree creation route", () => {
     ]) {
       expect((await POST(post(body), context)).status).toBe(400);
     }
+    // None of them reached the machine, and the log has the note of the first
+    // part.
     expect(mocks.daemonRequest).not.toHaveBeenCalled();
+    expectNote(notes, "agents", "creating a worktree failed", {
+      workspaceId: "workspace", error: "Error: A branch named topic already exists.",
+    });
   });
 
   it("asks for a connector update and blocks non-admins", async () => {

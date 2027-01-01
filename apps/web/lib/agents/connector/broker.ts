@@ -1,3 +1,5 @@
+import { noteConnectorError } from "@/lib/agents/connector/note";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { AgentAttentionNotifications } from "@/lib/notifications/agentAttention";
 import { notifyAgentAttention } from "@/lib/notifications/sender";
 import "server-only";
@@ -130,8 +132,8 @@ export class HostConnectorBroker {
   >();
   private readonly attentionNotifications = new AgentAttentionNotifications(
     (event) => {
-      void notifyAgentAttention(event).catch(() =>
-        console.error("[push] Could not send agent notification."),
+      void notifyAgentAttention(event).catch((error) =>
+        noteErrorKind("push", "sending an agent notification failed", error),
       );
     },
   );
@@ -298,6 +300,23 @@ export class HostConnectorBroker {
     );
   }
 
+  /**
+   * Ends a Git watch after its last listener has been gone for a while.
+   *
+   * `watchWorkspaceGit` calls it through a timer, because a page change or a
+   * dropped event stream takes the listener away only for a moment. In that
+   * time somebody may have come back, or the watch may have been replaced, so
+   * both are checked again first.
+   *
+   * The watch is forgotten here before the connector is told. Its generation
+   * goes up as well, which makes an answer that is still on its way count as
+   * outdated. The connector is told only if it knows watches at all, and
+   * nothing waits for its answer: if it can't be told, it watches a folder that
+   * nobody looks at until it connects anew. That is noted in the log, and
+   * nobody sees an error.
+   *
+   * @param watch - The watch whose release timer ran out.
+   */
   private releaseGitWatch(watch: WorkspaceGitWatch): void {
     watch.releaseTimer = undefined;
     if (watch.listeners.size > 0 || this.gitWatches.get(watch.key) !== watch) {
@@ -310,7 +329,8 @@ export class HostConnectorBroker {
     void this.request(watch.connectorId, {
       type: "unwatch_git_status",
       watchId: watch.watchId,
-    }).catch(() => {});
+    }).catch((error) =>
+      noteConnectorError("ending a Git watch failed", error, { connectorId: watch.connectorId }));
   }
 
   private setGitWatchLive(watch: WorkspaceGitWatch, live: boolean): void {
@@ -412,6 +432,46 @@ export class HostConnectorBroker {
     };
   }
 
+  /**
+   * Sends one request to a connector and waits for its answer.
+   *
+   * The connector answers over another connection than the one the request goes
+   * out on, so the request is kept in `pending` under a new id until `accept`
+   * finds the answer for it, the time runs out, or it is given up because the
+   * connector was replaced or stayed away. Requests that are safe to send again
+   * survive both.
+   *
+   * 1. A connector that isn't connected fails at once. Waiting for it would
+   *    only delay the news.
+   * 2. A request about a session makes the connector the session's owner here,
+   *    so that its later reports about it are accepted.
+   * 3. An abort or a stop silences the notification about the end of that turn,
+   *    because the person ended it. If the request fails, the notification is
+   *    switched on again.
+   * 4. A session command other than `show_usage` to a connector that keeps a
+   *    command log ("command-wal-v1") is marked as safe to send again after a
+   *    reconnect. The log lets the connector recognize a command it has already
+   *    carried out.
+   * 5. The request is stored before it is sent, so an answer can't arrive too
+   *    early.
+   *
+   * If sending throws, the connection has just broken: the request is taken out
+   * again, noted in the log with its type but not its content, and rejected
+   * with that error. A timeout isn't noted here, since the route that asked
+   * notes it.
+   *
+   * @param connectorId - The connector to ask.
+   * @param request - What it should do.
+   * @param timeoutMs - How long to wait for the answer, in milliseconds. The
+   *   default is three minutes.
+   * @returns The connector's answer. `T` is only the caller's claim, so an
+   *   answer that matters has to be checked.
+   * @throws {HostConnectorRequestError} When the connector answers that the
+   *   request failed.
+   * @throws {Error} When the connector is offline, goes away, can't be sent to,
+   *   or doesn't answer in time. After a timeout of a command that is safe to
+   *   send again, the message says that the outcome is unknown.
+   */
   request<T = unknown>(
     connectorId: string,
     request: AgentDaemonRequest,
@@ -462,6 +522,7 @@ export class HostConnectorBroker {
       try {
         channel.send({ type: "request", requestId, request });
       } catch (error) {
+        noteConnectorError("sending to the connector failed", error, { connectorId, request: request.type });
         clearTimeout(timeout);
         this.pending.delete(requestId);
         reject(error instanceof Error ? error : new Error(String(error)));
@@ -473,6 +534,24 @@ export class HostConnectorBroker {
     return result;
   }
 
+  /**
+   * Decides about the requests that a connector hadn't answered when it
+   * connected again.
+   *
+   * Nobody knows whether the old connection still delivered them. So only a
+   * session command may be sent again, under its old id, and only when both the
+   * old and the new connection keep a command log: with it the connector
+   * recognizes a command it already has. Everything else is rejected, because
+   * doing it twice could start two agents. A lost command says in its error
+   * that its outcome is unknown, so that the person looks before trying again.
+   *
+   * The time limits of requests that are sent again keep running. If sending
+   * again throws, that request is noted in the log, taken out and rejected, and
+   * the others are still tried.
+   *
+   * @param connectorId - The connector that has just registered.
+   * @param channel - Its new connection.
+   */
   private reconcilePendingRequests(
     connectorId: string,
     channel: Channel,
@@ -506,6 +585,9 @@ export class HostConnectorBroker {
           request: pending.request,
         });
       } catch (error) {
+        noteConnectorError("sending to the connector again failed", error, {
+          connectorId, request: pending.request.type,
+        });
         clearTimeout(pending.timeout);
         this.pending.delete(requestId);
         pending.reject(
@@ -655,7 +737,8 @@ export class HostConnectorBroker {
           connectorId,
           { type: "stop_workspace", workspaceId },
           RELEASE_TIMEOUT_MS,
-        ).catch(() => {}),
+          // The handover goes on, but an agent may still be running there.
+        ).catch((error) => noteErrorKind("agents", "a workspace did not stop when another connector took over", error, { connectorId })),
       ),
     );
   }
@@ -762,6 +845,34 @@ export class HostConnectorBroker {
     this.deliverEnvelope(subscription, event.envelope);
   }
 
+  /**
+   * Continues every live session stream of a connector on its new connection.
+   *
+   * Clients keep their stream while a connector restarts, so the broker has to
+   * ask for the events again, from the last position that each one received.
+   * All are done at the same time. For each subscription:
+   *
+   * 1. One whose first request is still running is left alone, because
+   *    `subscribeSession` handles that itself.
+   * 2. If the connector now synchronizes sessions in another way than before,
+   *    for example after an update, the stream can't go on. The client is
+   *    disconnected and connects anew.
+   * 3. Events that arrive while the connector prepares its answer wait in a
+   *    buffer. They are delivered after the synchronization, so that the order
+   *    stays right.
+   *
+   * After the wait, the connection, the subscription and the buffer are
+   * checked: if any of them has been replaced, a newer attempt is in charge and
+   * this one ends without a word. That is also why the failure is noted only
+   * after the check. A real failure is noted with the connector's and the
+   * session's id, and the client is disconnected with the reason, so that it
+   * doesn't wait for events that will never come.
+   *
+   * @param connectorId - The connector that has just registered.
+   * @param channel - Its new connection.
+   * @returns When every subscription has been continued or ended. It doesn't
+   *   reject for a failed one.
+   */
   private async resubscribe(
     connectorId: string,
     channel: Channel,
@@ -823,6 +934,9 @@ export class HostConnectorBroker {
           ) {
             return;
           }
+          noteConnectorError("following a session again failed", error, {
+            connectorId, sessionId: subscription.session.sessionId,
+          });
           subscription.replayBuffer = null;
           this.subscriptions.delete(subscriptionId);
           this.sendUnsubscribe(connectorId, subscriptionId);
@@ -865,6 +979,27 @@ export class HostConnectorBroker {
     subscription.subscriber(envelope);
   }
 
+  /**
+   * Takes over what a connector reports about the state of its sessions.
+   *
+   * A connector is only listened to while it is connected, and only about
+   * sessions it owns, so that a connector that lost a workspace can't change it
+   * any more.
+   *
+   * `baseline` says that the entries describe how things are and not something
+   * that just happened. The notifications then start from that state, and
+   * nobody is told about a turn that ended long ago.
+   *
+   * The latest turn is written to the database, where it outlives a restart. If
+   * that fails, it is noted in the log with the session's id, and the state is
+   * still passed on to those who are watching: a database that is busy must not
+   * stop the live display.
+   *
+   * @param connectorId - The connector that reports.
+   * @param sessions - The state of one or more sessions.
+   * @param baseline - False for a single update, whose notification `accept`
+   *   has already handled, and for a list that was delivered twice.
+   */
   private acceptSessionDirectory(
     connectorId: string,
     sessions: readonly AgentSessionDirectoryEntry[],
@@ -879,8 +1014,8 @@ export class HostConnectorBroker {
       if (session.lastTurn) {
         try {
           recordAgentSessionLastTurn(session.sessionId, session.lastTurn);
-        } catch {
-          console.error("[agents] Could not record the latest turn.");
+        } catch (error) {
+          noteConnectorError("recording the latest turn failed", error, { sessionId: session.sessionId });
         }
       }
       this.upsertSessionDirectory(connectorId, session);

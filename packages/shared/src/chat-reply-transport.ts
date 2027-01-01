@@ -1,5 +1,7 @@
 import type { ChatTransport, UIMessage, UIMessageChunk } from "ai";
 import type { ChatGenerationState } from "./chat";
+import { note } from "./diagnostics";
+import { errorKind, noteErrorKind } from "./note-error-kind";
 import { createSseParser } from "./sse";
 
 // A reply is a job on the server; this is the one reader of it. Sending a
@@ -90,7 +92,18 @@ function abortError(): Error {
   return error;
 }
 
+/**
+ * Makes an error out of an answer that isn't the wished one, and notes its
+ * status. The status is all that the note says, because the words of a server
+ * can name a chat or repeat a message.
+ *
+ * @param response - the answer, whose text hasn't been read yet.
+ * @returns the error for the person: the server's own words if there are any,
+ *   otherwise the status. It is returned and not thrown, so that the caller's
+ *   `throw` can be seen where it matters.
+ */
 async function refusal(response: ReplyResponse): Promise<Error> {
+  note("chat", "the server refused a request about a reply", { status: response.status });
   const text = await response.text().catch(() => "");
   return new Error(text.trim() || `The server answered ${response.status}.`);
 }
@@ -373,6 +386,22 @@ export class ChatReplyTransport implements ChatTransport<UIMessage> {
    * Sends the message. A send that got no answer is repeated only when the
    * server can tell the repeat from a second message, which it does by the
    * request's `clientRequestId`: it then answers with the first one's receipt.
+   *
+   * It waits until the app may use the network, and sends. An answer of any
+   * kind, also a refusal, ends this, since the server has then decided. Without
+   * an answer, a message that can be repeated is sent up to
+   * `REPLY_SEND_ATTEMPTS` times. Each such failure is noted, and followed by a
+   * pause if there is another try. A failure while the app is in the background
+   * is neither noted nor counted, and the next try follows as soon as the app
+   * is back.
+   *
+   * @param request - the body. It is turned into text once, so that every try
+   *   sends exactly the same.
+   * @param signal - ends the sending, when the chat is stopped.
+   * @returns the server's answer, whether good or bad.
+   * @throws the error of the last try; the one of the only try if the message
+   *   can't be repeated; and an AbortError if the chat was stopped during a
+   *   pause.
    */
   private async send(
     request: Record<string, unknown>,
@@ -404,6 +433,7 @@ export class ChatReplyTransport implements ChatTransport<UIMessage> {
           // about the server; it is sent again when the app is back.
           if (this.lifecycle.active()) {
             failures += 1;
+            noteErrorKind("chat", "sending a message got no answer", error, { failures });
             if (failures >= REPLY_SEND_ATTEMPTS) throw error;
             await pacer.backOff();
           }
@@ -414,7 +444,23 @@ export class ChatReplyTransport implements ChatTransport<UIMessage> {
     }
   }
 
-  /** The reply's record. Null: no such chat or reply. "lost": ask again. */
+  /**
+   * Asks the server for its record of a reply.
+   *
+   * One try, which may take `REPLY_CONNECT_TIMEOUT_MS`. The time and the
+   * caller's signal both stop the same request. Afterwards the caller's signal
+   * tells which of the two it was: a caller that stopped gets an error, and
+   * lost time is only a lost try.
+   *
+   * @param chatId - the chat.
+   * @param streamId - which reply. Null asks for the chat's current or last
+   *   one.
+   * @param signal - ends the asking.
+   * @returns the record; null if there is no such chat or reply; "lost" if
+   *   there was no usable answer, so that it has to be asked again.
+   * @throws an AbortError if the caller stopped, and the server's words if it
+   *   answers 401 or 403, since asking again wouldn't help.
+   */
   private async status(
     chatId: string,
     streamId: string | null,
@@ -433,8 +479,10 @@ export class ChatReplyTransport implements ChatTransport<UIMessage> {
       );
       if (response.status === 404) return null;
       if (response.ok) return (await response.json()) as ChatGenerationState;
-    } catch {
+    } catch (error) {
       if (signal.aborted) throw abortError();
+      // Not noteErrorKind: running out of time also arrives as an AbortError.
+      note("chat", "asking about a reply got no answer", { streamId, ...errorKind(error) });
       return "lost";
     } finally {
       clearTimeout(deadline);
@@ -473,6 +521,42 @@ export class ChatReplyTransport implements ChatTransport<UIMessage> {
     });
   }
 
+  /**
+   * Follows one reply from beginning to end and hands its events to the chat,
+   * however often the connection breaks on the way.
+   *
+   * It is a loop around the connection. Each round reads from one until it
+   * ends, and then decides by how it ended:
+   *
+   * - "done": the reply is complete, and the stream is closed.
+   * - "lost" or "ended" or "empty" for a reply that is saved nowhere, as in a
+   *   temporary chat: there is no second copy, so a lost connection is an
+   *   error, and otherwise what has come is all.
+   * - "lost" for one that can be read again: wait, and connect anew, asking
+   *   only for the events after the last one that has arrived.
+   * - Everything else: ask the server how the reply stands (`settle`). That
+   *   either ends the stream or leads to another round.
+   *
+   * So a lost connection doesn't count as a failed reply, as long as the reply
+   * is saved on the server. A reader that the chat has stopped closes the
+   * stream quietly, since the person wanted that. Any other error is noted and
+   * becomes the reply's error, such as a refusal, a failed reply in the
+   * server's record, or an event that can't be read. At the end the connection
+   * always counts as fine again, because nobody is waiting for one any more.
+   *
+   * @param options.chatId - the chat.
+   * @param options.streamId - the reply, or null from a server that doesn't
+   *   name it. Such a reply can't be asked for again.
+   * @param options.numbered - whether its events surely have numbers. It
+   *   becomes true with the first one that has.
+   * @param options.saved - whether the server keeps a record of the reply.
+   * @param options.body - the answer to the send, if the reply comes in it, for
+   *   the first round. Null connects by itself.
+   * @param options.signal - stops the reader.
+   * @param controller - of the stream that the chat reads. It is closed or
+   *   failed here, unless the chat has dropped the stream by then.
+   * @returns when that has happened. It never throws.
+   */
   private async run(
     {
       chatId,
@@ -516,6 +600,28 @@ export class ChatReplyTransport implements ChatTransport<UIMessage> {
     // numbers its events, or none has arrived yet.
     const canReadAgain = () => streamId !== null && (numbered || received === 0);
 
+    /**
+     * Reads one connection to its end and hands on every event that is new.
+     *
+     * Events carry numbers, and one that has been read already is skipped,
+     * because a server may send some of them again. The end of the reply is the
+     * event "[DONE]", and a connection that closes without it has only "ended".
+     * An event that can't be read ends the reading with an error, and no later
+     * event is handed on. The event itself isn't noted, since it is part of the
+     * reply.
+     *
+     * A connection can also die without closing. So if nothing at all comes for
+     * `REPLY_SILENCE_TIMEOUT_MS`, it is given up. This is only done with a
+     * connection that can be replaced, and with a server that numbers its
+     * events, since an older one may be silent for that long.
+     *
+     * @param source - the body of the answer.
+     * @param connection - stops the request, or null if this one can't be
+     *   replaced.
+     * @returns how it ended: "done", "ended" or "lost".
+     * @throws an AbortError if the chat stopped the reader, and an error if an
+     *   event can't be read.
+     */
     const consume = async (
       source: ReadableStream<Uint8Array>,
       connection: AbortController | null,
@@ -540,6 +646,7 @@ export class ChatReplyTransport implements ChatTransport<UIMessage> {
         try {
           chunk = JSON.parse(data) as UIMessageChunk;
         } catch (error) {
+          noteErrorKind("chat", "an event of a reply could not be read", error, { streamId, number });
           malformed = error;
           return;
         }
@@ -549,6 +656,7 @@ export class ChatReplyTransport implements ChatTransport<UIMessage> {
         controller.enqueue(chunk);
       });
       let silence: ReturnType<typeof setTimeout> | undefined;
+      /** Starts the wait for a silence anew, after everything that arrives. */
       const listen = () => {
         clearTimeout(silence);
         // Only a server that numbers events is known to break its silences.
@@ -569,6 +677,7 @@ export class ChatReplyTransport implements ChatTransport<UIMessage> {
         }
       } catch (error) {
         if (signal.aborted) throw abortError();
+        note("chat", "the connection to a reply broke", { streamId, received, ...errorKind(error) });
         failure = error;
         return "lost";
       } finally {
@@ -579,6 +688,21 @@ export class ChatReplyTransport implements ChatTransport<UIMessage> {
       return finished ? "done" : "ended";
     };
 
+    /**
+     * Connects to the reply, asking for the events after the last one that has
+     * arrived, and reads from there.
+     *
+     * The connection must be answered within `REPLY_CONNECT_TIMEOUT_MS`. After
+     * that it may last as long as it likes. While it lives, `attempt` holds it,
+     * so that a change of the app or the network can end it from outside. No
+     * answer and an error of the server are both "lost", and `failure`
+     * remembers which.
+     *
+     * @returns how it ended. "empty" means that the server has no events for
+     *   this reply.
+     * @throws the server's words if it answers 401, 403 or 404, since asking
+     *   again wouldn't help, and an AbortError if the chat stopped the reader.
+     */
     const attach = async (): Promise<ReadOutcome> => {
       const connection = new AbortController();
       attempt = connection;
@@ -594,6 +718,7 @@ export class ChatReplyTransport implements ChatTransport<UIMessage> {
           );
         } catch (error) {
           if (signal.aborted) throw abortError();
+          note("chat", "connecting to a reply failed", { streamId, after, ...errorKind(error) });
           failure = error;
           return "lost";
         } finally {
@@ -686,7 +811,10 @@ export class ChatReplyTransport implements ChatTransport<UIMessage> {
         // A reader the chat stopped ends quietly; anything else is what the
         // server said, and is the reply's error.
         if (signal.aborted) controller.close();
-        else controller.error(error);
+        else {
+          noteErrorKind("chat", "following a reply failed", error, { streamId });
+          controller.error(error);
+        }
       } catch {
         // The chat already dropped the stream.
       }

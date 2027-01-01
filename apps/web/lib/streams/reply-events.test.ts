@@ -11,6 +11,9 @@ import {
   readReply,
   resetReplyEventsForTests,
 } from "./reply-events";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 /** A source the test feeds by hand. */
 function source() {
@@ -219,6 +222,9 @@ describe("reply events", () => {
     expect(await frames).toEqual([numbered(1, "one")]);
     // What it produced is kept like any other reply's.
     expect(await drain(readReply("reply")!)).toEqual([numbered(1, "one")]);
+    // The readers only see that the reply ended, so the reason has to be in the
+    // log.
+    expectNote(notes, "chat", "a reply's stream failed", { error: "Error" });
   });
 
   it("forgets a reader that goes away", async () => {

@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import { noteError } from "@overtchat/shared/diagnostics";
+import { saveStoredPreference } from "@/lib/storedPreference";
 import * as SecureStore from "expo-secure-store";
 export type ChatPreferences = {
   messageStats: boolean;
@@ -35,7 +37,8 @@ function read(): ChatPreferences {
           ? saved.expandActivity
           : defaults.expandActivity,
     };
-  } catch {
+  } catch (error) {
+    noteError("settings", "could not read the chat preferences", error);
     return defaults;
   }
 }
@@ -55,7 +58,7 @@ export function useChatPreferences() {
 }
 export function setChatPreferences(patch: Partial<ChatPreferences>) {
   const next = { ...current, ...patch };
-  SecureStore.setItem(KEY, JSON.stringify(next));
+  saveStoredPreference(KEY, JSON.stringify(next));
   current = next;
   listeners.forEach((cb) => cb());
 }

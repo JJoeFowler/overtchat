@@ -12,6 +12,7 @@ import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { authClient } from "@/lib/auth/client";
 import { apiUrl } from "@/lib/api-url";
+import { resumeBrowserNotes } from "@/lib/diagnostics/browser";
 import { authKeys } from "@/lib/queries/keys";
 
 export type AuthSession = typeof authClient.$Infer.Session;
@@ -118,6 +119,12 @@ export async function fetchSetupRequired(): Promise<boolean> {
 /**
  * Drops data cached for the previous user. Call after signing in or out,
  * before navigating, so routes load the new session's data.
+ *
+ * The page's notes for the error log also start anew. The server refuses them
+ * while nobody is signed in, and the page would otherwise send none until it is
+ * loaded again, which signing in with a password doesn't do.
+ *
+ * @returns The function to call.
  */
 export function useResetAuthState() {
   const queryClient = useQueryClient();
@@ -126,5 +133,6 @@ export function useResetAuthState() {
     getChatQueueStore(queryClient).clear();
     queryClient.clear();
     router.clearCache();
+    resumeBrowserNotes();
   }, [queryClient, router]);
 }

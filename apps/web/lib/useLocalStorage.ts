@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 
 const CHANGE_EVENT = "overtchat:localstorage";
 const parsedValues = new Map<string, { raw: string; value: unknown }>();
@@ -15,6 +16,24 @@ function subscribe(callback: () => void): () => void {
   };
 }
 
+/**
+ * A setting that this browser keeps, shared by everything on the page that uses
+ * the same key, and by other tabs.
+ *
+ * Reading must return the same object as long as nothing changed, or React
+ * would draw again without end. So the parsed value is kept beside its text and
+ * parsed again when the text is different.
+ *
+ * The storage may be full or switched off. The value then lives in memory until
+ * a later save works or the page is closed, so the setting still works, and the
+ * log gets the key but not the value. Memory is asked first when reading,
+ * because the storage still has the old value.
+ *
+ * @param key - The name in the storage. It needs to be unique in the app.
+ * @param defaultValue - What counts until something is saved, when the saved
+ *   text can't be read, and on the server.
+ * @returns The value, and a function that changes it everywhere at once.
+ */
 export function useLocalStorage<T>(
   key: string,
   defaultValue: T,
@@ -49,7 +68,8 @@ export function useLocalStorage<T>(
       try {
         window.localStorage.setItem(key, raw);
         memoryValues.delete(key);
-      } catch {
+      } catch (error) {
+        noteErrorKind("storage", "writing to the browser's storage failed", error, { used: key });
         // Storage may be unavailable; keep device preferences usable in memory.
         memoryValues.set(key, next);
       }

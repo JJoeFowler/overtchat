@@ -49,6 +49,8 @@ import {
 import { useTheme } from "@/lib/theme";
 import { toastError, toastSuccess } from "@/lib/toast";
 import { useNow } from "@/lib/useNow";
+import { noteErrorKind } from "@/lib/noteFailures";
+import { readStoredPreference, saveStoredPreference } from "@/lib/storedPreference";
 
 // Kept per device, like the web sidebar's grouping and folded groups.
 const GROUPING_KEY = "overtchat.drawer.agentGrouping";
@@ -59,15 +61,29 @@ const COLLAPSED_KEY = "overtchat.drawer.agentGroupsCollapsed";
 // of view above the top. A sidebar shows it instead.
 const LIST_POSITION = { disabled: true } as const;
 
+/**
+ * Whether the sessions are grouped by folder or by state. By state is the
+ * default, also when nothing is saved yet or the phone can't read it, which
+ * `readStoredPreference` notes.
+ */
 function readGrouping(): AgentDrawerGrouping {
-  return SecureStore.getItem(GROUPING_KEY) === "workspace" ? "workspace" : "status";
+  return readStoredPreference(GROUPING_KEY) === "workspace" ? "workspace" : "status";
 }
 
+/**
+ * The groups that were folded when the drawer was last used, by their keys.
+ * Anything in the list that isn't text is dropped.
+ *
+ * A value that can't be read or isn't JSON gives no folded groups, and is
+ * noted: it only costs the person a few taps, where an error would take the
+ * whole drawer away.
+ */
 function readCollapsed(): string[] {
   try {
     const value = JSON.parse(SecureStore.getItem(COLLAPSED_KEY) ?? "[]");
     return Array.isArray(value) ? value.filter((key) => typeof key === "string") : [];
-  } catch {
+  } catch (error) {
+    noteErrorKind("agents", "could not read which groups are folded", error);
     return [];
   }
 }
@@ -86,6 +102,25 @@ export function agentSessionIdForPath(pathname: string): string | null {
 /**
  * The Agents half of the drawer: a new session, history, then every session
  * grouped by what it needs from you, or by folder.
+ *
+ * The grouping and the folded groups are kept on this phone. They are read once
+ * when the drawer is made and written with each change; one that can't be
+ * written is noted and still holds until the app ends.
+ *
+ * The list itself comes from the caller, which asks the server only while the
+ * drawer can be seen. If a refresh fails, the sessions already listed stay. The
+ * error takes their place only when none were ever loaded. A refresh the person
+ * asked for through the menu says how it went. If it fails, that is noted. If
+ * only some computers didn't answer, their errors are shown but not noted.
+ *
+ * The times next to the sessions tick every second while an agent works, and
+ * every half minute otherwise.
+ *
+ * @param connections - The computers with their sessions, and how to load them
+ *   again.
+ * @param pathname - The screen that is open, to mark its session.
+ * @param onNavigate - Called before every change of the screen, to close the
+ *   drawer.
  */
 export function AgentsDrawer({
   connections,
@@ -132,14 +167,14 @@ export function AgentsDrawer({
   const sync = useSyncAgentWorkspaces();
 
   function setGrouping(next: AgentDrawerGrouping) {
-    SecureStore.setItem(GROUPING_KEY, next);
+    saveStoredPreference(GROUPING_KEY, next);
     setGroupingState(next);
   }
   function toggleCollapsed(key: string) {
     const next = collapsed.includes(key)
       ? collapsed.filter((item) => item !== key)
       : [...collapsed, key];
-    SecureStore.setItem(COLLAPSED_KEY, JSON.stringify(next));
+    saveStoredPreference(COLLAPSED_KEY, JSON.stringify(next));
     setCollapsedState(next);
   }
   function openSession(entry: AgentAttentionItem) {
@@ -185,7 +220,10 @@ export function AgentsDrawer({
           toastSuccess(t("agents.refresh.successTitle"));
         }
       },
-      onError: (error) => toastError(t("sidebar.mobile.agents.refreshError"), error),
+      onError: (error) => {
+        noteErrorKind("agents", "could not refresh the sessions", error);
+        toastError(t("sidebar.mobile.agents.refreshError"), error);
+      },
     });
   }
 

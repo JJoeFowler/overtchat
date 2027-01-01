@@ -24,6 +24,9 @@ vi.mock("@/lib/db/hostConnectors", () => ({
 }));
 
 import { POST } from "./route";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 function request(
   body: unknown,
@@ -256,6 +259,11 @@ describe("Host Connector event route", () => {
       error: "The Host Connector event batch is not contiguous.",
     });
     expect(mocks.touch).not.toHaveBeenCalled();
+    // The connector sends refused events again and again, so the log has to say
+    // which connector it is and why.
+    expectNote(notes, "agents", "taking in a connector's events failed", {
+      connectorId: "connector", error: "Error: The Host Connector event batch is not contiguous.",
+    });
   });
 
   it("requires a connector credential", async () => {

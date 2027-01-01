@@ -10,6 +10,7 @@ import {
   type AgentSessionLaunchConfig,
   type DetectedAgentInstallation,
 } from "@overtchat/agent-bridge";
+import { noteConnectorError } from "@/lib/agents/connector/note";
 import { hostConnectorBroker } from "./broker";
 import { hostConnectorMachineName } from "@/lib/db/hostConnectors";
 import {
@@ -170,6 +171,36 @@ async function withWorkspaceProviderLock<T>(
   }
 }
 
+/**
+ * Starts a session of a coding agent in a workspace's folder and saves it.
+ *
+ * The folder may have been added for another agent, so there may be no
+ * connection and no workspace for this one yet. They are then created together
+ * with the session.
+ *
+ * 1. Loads the workspace that the person is in, which must be theirs.
+ * 2. Takes a lock for this person, machine, folder and agent. Two sessions
+ *    started at the same moment would otherwise both find that the agent has no
+ *    workspace yet, and both create one.
+ * 3. Looks up the agent's installation, inside the lock, and starts the session
+ *    on the machine under an id that is made up here.
+ * 4. Saves it. If the agent already has a workspace, its connection gets the
+ *    current program, version and shell, and the session is added. If not,
+ *    everything is written in one go, with the ids that the machine was already
+ *    told.
+ *
+ * If saving fails, the session is stopped again, because it would keep running
+ * on the machine without anybody seeing it. A failure of that stop is noted in
+ * the log with the session's id, and the caller still gets the first error.
+ *
+ * @param input - The person, the workspace they are in, the agent to start and
+ *   its settings.
+ * @returns The session's id, the settings that the agent really uses, and its
+ *   first snapshot.
+ * @throws {Error} When the workspace doesn't exist or belongs to somebody else,
+ *   the agent isn't available there, the machine can't be reached or sends
+ *   something invalid, or saving fails.
+ */
 export async function createAgentWorkspaceProviderSession(input: {
   userId: string;
   anchorWorkspaceId: string;
@@ -267,7 +298,7 @@ export async function createAgentWorkspaceProviderSession(input: {
           type: "stop_session",
           sessionId,
         })
-        .catch(() => {});
+        .catch((error) => noteConnectorError("stopping an unsaved session failed", error, { sessionId }));
       throw error;
     }
     return {
@@ -372,6 +403,27 @@ async function syncWorkspaceProvider(input: {
   return "created";
 }
 
+/**
+ * Adds a folder as a workspace for every agent on its machine.
+ *
+ * 1. Asks the machine for its agents. `installations` are added to them and win
+ *    over an entry for the same agent, so a caller that knows a working
+ *    installation isn't stopped by one that wasn't found.
+ * 2. Has the machine resolve the folder, once for all agents. What comes back
+ *    is the path that gets stored.
+ * 3. Sets the agents up one after the other. Each gets a workspace, also when
+ *    it has no sessions there yet, because the person asked for this folder.
+ *
+ * An agent that fails doesn't stop the others. Its reason goes into `failures`,
+ * for the person, and the log gets a note with the agent's name.
+ *
+ * @param input - The person, the machine, the folder, and what is written at
+ *   the fields below.
+ * @returns How many agents there were, how many workspaces were created or
+ *   refreshed, what failed, and the resolved path.
+ * @throws {Error} When the machine can't be reached, has no agents, or can't
+ *   open the folder.
+ */
 export async function provisionAgentWorkspace(input: {
   userId: string;
   target: AgentDiscoveryTarget;
@@ -436,6 +488,7 @@ export async function provisionAgentWorkspace(input: {
       if (outcome === "created") result.created += 1;
       else if (outcome === "refreshed") result.refreshed += 1;
     } catch (error) {
+      noteConnectorError("setting up an agent failed", error, { provider: installation.provider });
       result.failures.push({
         provider: installation.provider,
         message: error instanceof Error ? error.message : "Agent setup failed.",
@@ -445,6 +498,28 @@ export async function provisionAgentWorkspace(input: {
   return result;
 }
 
+/**
+ * Brings all workspaces of a person up to date with their machines.
+ *
+ * Workspaces of several agents in one folder are treated as one group. For each
+ * group, the machine is asked for its agents, and each agent for its sessions
+ * in that folder. Each machine is searched only once, since its answer, or its
+ * failure, is shared by its groups.
+ *
+ * An agent that is new on the machine only gets a workspace if it already has
+ * sessions in that folder. Unlike `provisionAgentWorkspace`, nobody asked for
+ * it here, and empty workspaces would fill the list.
+ *
+ * Nothing that fails stops the rest. A machine that can't be reached gives an
+ * entry named "discovery" for each of its groups, and an agent one under its
+ * own name. All are noted in the log as well, without the folder as a detail.
+ *
+ * @param userId - The person whose workspaces are refreshed.
+ * @returns How many agents were asked, how many workspaces were created or
+ *   refreshed, and what failed.
+ * @throws {Error} When the person's connections can't be read from the
+ *   database.
+ */
 export async function refreshAgentWorkspaces(
   userId: string,
 ): Promise<AgentWorkspaceSyncResult> {
@@ -470,6 +545,7 @@ export async function refreshAgentWorkspaces(
     try {
       providers = readyProviders(await snapshot);
     } catch (error) {
+      noteConnectorError("looking for agents on a machine failed", error);
       result.failures.push({
         provider: "discovery",
         message: error instanceof Error ? error.message : "Agent refresh failed.",
@@ -490,6 +566,7 @@ export async function refreshAgentWorkspaces(
         if (outcome === "created") result.created += 1;
         else if (outcome === "refreshed") result.refreshed += 1;
       } catch (error) {
+        noteConnectorError("refreshing a workspace failed", error, { provider: installation.provider });
         result.failures.push({
           provider: installation.provider,
           message: error instanceof Error ? error.message : "Refresh failed.",

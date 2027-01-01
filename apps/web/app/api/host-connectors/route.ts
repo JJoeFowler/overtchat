@@ -7,6 +7,7 @@ import {
   normalizeHostConnectorServerUrl,
 } from "@overtchat/agent-bridge";
 import { z } from "zod";
+import { noteConnectorError } from "@/lib/agents/connector/note";
 import { auth } from "@/lib/auth/server";
 import { hostConnectorBroker } from "@/lib/agents/connector/broker";
 import { hostConnectorInstalls } from "@/lib/agents/connector/installs";
@@ -508,6 +509,31 @@ export async function POST(request: Request) {
   });
 }
 
+/**
+ * Removes a Host Connector and takes it off its machine if this server put it
+ * there.
+ *
+ * The caller must be an administrator who owns the connector (401 or 403, 404),
+ * named by `id` in the query (400). Two kinds can't be removed (409): the one
+ * that the server manages itself, and one through which other machines reach
+ * the server, since those would lose their connection. For the second, the
+ * answer names those machines.
+ *
+ * 1. The connector is asked to stop everything it runs.
+ * 2. If another connector installed it over SSH, that one is asked to uninstall
+ *    it. The request names the connector's id, so that no other one on the
+ *    machine is removed by mistake.
+ * 3. The record is deleted, and the connector that linked the machine learns
+ *    that it can close its link. Nothing waits for that.
+ *
+ * Steps 1 and 2 may fail, usually because a machine is switched off, and that
+ * must not keep somebody from removing it. Each failure is noted in the log
+ * with the connector's id. The note tells later why a program is still running
+ * on a machine that OvertChat no longer shows.
+ *
+ * @param request - The request; only its headers and query are read.
+ * @returns 204 when the record is gone, or one of the errors above.
+ */
 export async function DELETE(request: Request) {
   const result = await adminUser(request);
   if (!result.ok) return result.error;
@@ -530,7 +556,8 @@ export async function DELETE(request: Request) {
       { status: 409 },
     );
   }
-  await hostConnectorBroker.request(id, { type: "stop_all" }).catch(() => {});
+  await hostConnectorBroker.request(id, { type: "stop_all" }).catch((error) =>
+    noteConnectorError("stopping a connector failed", error, { connectorId: id }));
   if (connector.viaConnectorId && connector.viaSshAlias) {
     // The connector that installed it takes it off the machine again. When
     // that one is away, the machine is left with a connector that is refused.
@@ -545,7 +572,8 @@ export async function DELETE(request: Request) {
         },
         UNLINK_REQUEST_TIMEOUT_MS,
       )
-      .catch(() => {});
+      .catch((error) =>
+        noteConnectorError("removing a connector from its machine failed", error, { connectorId: id }));
   }
   const deleted = deleteHostConnector(id, result.user.id);
   if (connector.viaConnectorId) void syncMachineLinks(connector.viaConnectorId);

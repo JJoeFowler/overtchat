@@ -4,6 +4,9 @@ import {
   getChatQueueStore,
   type QueuedChatMessage,
 } from "@overtchat/shared";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const message = (id: string): QueuedChatMessage => ({
   id,
@@ -187,6 +190,9 @@ describe("chat queue", () => {
     await queue.sendNow("one");
     await tick();
     expect(send).toHaveBeenCalledOnce();
+    // The message only stays in the queue, so the log has to tell why it wasn't
+    // sent.
+    expectNote(notes, "chat", "stopping a reply to send another message failed", { error: "Error" });
   });
 
   it("pauses after Stop and does not send while detached; remount retains pending items", async () => {
@@ -236,6 +242,9 @@ describe("chat queue", () => {
       messages: [message("one")],
     });
     expect(send).not.toHaveBeenCalled();
+    // The queue pauses without a word about the cause, so that must be in the
+    // log.
+    expectNote(notes, "chat", "sending a queued message failed", { error: "Error" });
   });
   it("releases a detached reader and ignores its late failure after remount", async () => {
     const queue = new ChatMessageQueue();

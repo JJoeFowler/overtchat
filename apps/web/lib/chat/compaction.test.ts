@@ -13,6 +13,9 @@ import {
 } from "./context-checkpoint";
 import { configuredOutputTokens, withSummaryOutputBudget } from "../providers/server/output-budget";
 import { z } from "zod";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const user = (text: string): ModelMessage => ({ role: "user", content: text });
 const assistant = (text: string): ModelMessage => ({
@@ -293,6 +296,8 @@ describe("automatic chat compaction", () => {
     expect(messages).toEqual(original);
     expect(options.onCheckpoint).not.toHaveBeenCalled();
     expect(options.onStatus).toHaveBeenCalledExactlyOnceWith("compacting");
+    // The person only reads that it failed; the kind of error is in the log.
+    expectNote(notes, "chat", "compacting a conversation failed", { error: "Error" });
   });
 
   it("manually compacts below the automatic threshold and retains the latest turn", async () => {

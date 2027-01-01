@@ -2,6 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 vi.mock("server-only", () => ({}));
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "overtchat-setup-"));
@@ -185,4 +188,9 @@ it("preserves a usable account if automatic sign-in fails after the claim", asyn
     db.$client.exec("DROP TRIGGER fail_setup_session;");
   }
   expect((await request("/sign-in/email", body)).status).toBe(200);
+  // The owner of a new server sees only the sign-in page, so the reason must be
+  // in the log.
+  expectNote(notes, "auth", "signing in the first administrator failed", {
+    error: "SqliteError: fixture failure", code: "SQLITE_CONSTRAINT_TRIGGER",
+  });
 });

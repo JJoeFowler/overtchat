@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Trans, useTranslation } from "react-i18next";
+import { note } from "@overtchat/shared/diagnostics";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { useFormatLocale } from "@/components/I18nProvider";
 import { AlertDialog } from "@base-ui/react/alert-dialog";
 import { KeyRound, Plus, ShieldOff, Trash2 } from "lucide-react";
@@ -40,6 +42,21 @@ type PendingRoleChange = {
   role: UserRole;
 };
 
+/**
+ * The administrator's page with all accounts: add one, change its role, reset
+ * its password or two-factor sign-in, and delete it.
+ *
+ * @remarks
+ * The administrator can't change the role of their own account or delete it
+ * here, so that nobody locks themselves out by accident. A new role is only a
+ * wish until the question is answered, so the list keeps showing the old one.
+ *
+ * Each dialog's person is held here, and null keeps the dialog closed. The
+ * dialogs for resetting get the person's id as key, so that nothing typed for
+ * one person can stay for the next.
+ *
+ * @param props.currentUserId - The administrator who is signed in.
+ */
 export function UsersPanel({ currentUserId }: { currentUserId: string }) {
   const { t } = useTranslation();
   const locale = useFormatLocale();
@@ -59,14 +76,29 @@ export function UsersPanel({ currentUserId }: { currentUserId: string }) {
   const [deleteError, setDeleteError] = useState("");
   const [deleting, setDeleting] = useState(false);
 
+  /**
+   * Deletes the account that the dialog asks about. Does nothing without one, or
+   * for the administrator's own.
+   *
+   * If it fails, the dialog stays open with the reason and can be used again. A
+   * refusal is noted with its status, a lost connection with its error.
+   */
   async function confirmDelete() {
     if (!pendingDelete || pendingDelete.id === currentUserId) return;
     const email = pendingDelete.email;
     setDeleting(true);
     setDeleteError("");
-    const { error } = await authClient.admin.removeUser({
-      userId: pendingDelete.id,
-    });
+    // A lost connection throws, a refusal comes as an answer. Both end here, or
+    // the window would stay on "deleting" and could not be closed.
+    let error: { message?: string } | null;
+    try {
+      const answer = await authClient.admin.removeUser({ userId: pendingDelete.id });
+      error = answer.error;
+      if (answer.error) note("users", "deleting a user was refused", { status: answer.error.status });
+    } catch (cause) {
+      noteErrorKind("users", "deleting a user failed", cause);
+      error = {};
+    }
     if (error) {
       setDeleteError(error.message ?? t("users.toast.deleteErrorFallback"));
       setDeleting(false);
@@ -81,6 +113,10 @@ export function UsersPanel({ currentUserId }: { currentUserId: string }) {
     });
   }
 
+  /**
+   * Saves the role that the dialog asks about. A failure is noted without the
+   * person, and shown in the dialog, which stays open.
+   */
   async function confirmRoleChange() {
     if (!pendingRoleChange) return;
     setRoleError("");
@@ -98,6 +134,7 @@ export function UsersPanel({ currentUserId }: { currentUserId: string }) {
       });
       setPendingRoleChange(null);
     } catch (cause) {
+      noteErrorKind("users", "changing a role failed", cause);
       setRoleError(
         cause instanceof Error
           ? cause.message

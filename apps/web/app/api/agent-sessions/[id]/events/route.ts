@@ -1,3 +1,8 @@
+/**
+ * The live events of one coding-agent session, as a server-sent event stream.
+ */
+
+import { noteConnectorError } from "@/lib/agents/connector/note";
 import { auth } from "@/lib/auth/server";
 import {
   connectionErrorMessage,
@@ -46,6 +51,42 @@ function runtimeEventsFromSync(sync: AgentSessionSync): AgentRuntimeEnvelope[] {
   ];
 }
 
+/**
+ * Follows a session: everything that the agent does is sent to the client until
+ * one side ends the connection.
+ *
+ * 1. Requires a signed-in administrator who owns the session (401, 403, 404).
+ * 2. Starts to listen for the client's leaving before anything slow begins. A
+ *    client that leaves while the subscription is being made gets it cancelled
+ *    again, and 204.
+ * 3. Reads where the client left off: the `Last-Event-ID` header, which a
+ *    browser sends when it reconnects by itself, goes before `after` in the
+ *    query.
+ * 4. Subscribes at the broker. Events that arrive before the stream exists wait
+ *    in `pending`, so none is lost and none overtakes the first
+ *    synchronization.
+ * 5. Opens the stream: first the synchronization, then what waited, then live
+ *    events. A comment line every 15 seconds keeps proxies from closing a quiet
+ *    connection.
+ *
+ * `sync=1` in the query says that the client understands `sync` events. For
+ * others, a synchronization is translated into ordinary runtime events. If the
+ * connector is too old for synchronizations (`session-sync-v1`), a client with
+ * `sync=1` gets its events under the name `legacy-runtime` instead of
+ * `runtime`. `state=1` asks for state events instead of whole snapshots.
+ *
+ * `closeStream` is the only way out, whether the client leaves, a write fails
+ * or the connector goes away. It runs once: it stops the timer, drops the
+ * listener and the subscription, and closes the stream.
+ *
+ * Only a failure before the stream begins can still be answered with a status.
+ * It is noted in the log with the session's id and becomes a 400. Later ones
+ * just end the stream, and the client connects again.
+ *
+ * @param req - The request; its headers, query and abort signal are used.
+ * @param params - The session's id from the address.
+ * @returns The event stream, or one of the answers above.
+ */
 export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -190,6 +231,7 @@ export async function GET(
       },
     });
   } catch (error) {
+    noteConnectorError("following a session failed", error, { sessionId: id });
     closed = true;
     req.signal.removeEventListener("abort", handleAbort);
     return Response.json(

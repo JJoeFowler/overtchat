@@ -19,6 +19,9 @@ import { countTextTokens } from "./context-budget";
 import type { ChatFile } from "./chat-files";
 import { createFileTools, FILE_TOOL_ORDER } from "./file-tools";
 import { getUpload } from "@/lib/db/uploads";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 const options = {
   toolCallId: "call",
@@ -211,6 +214,9 @@ describe("file tools", () => {
     expect((model as { value: string }).value).toMatch(
       /^1 match for "net revenue" in "Q3 report\.pdf", "notes\.md", "deleted\.txt":\n1\. "Q3 report\.pdf" at offset \d+: .*Net revenue reached 4\.2 million.*\nRead a match in context with read_file using its file and offset\.$/,
     );
+    // The search goes on without the deleted file and doesn't say so; the log
+    // does.
+    expectNote(notes, "uploads", "reading an attached file for a search failed", { error: "Error" });
   });
 
   it("falls back to nearby query words and limits results", async () => {

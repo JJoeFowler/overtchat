@@ -117,6 +117,7 @@ import { useSpeech } from "@/lib/useSpeech";
 import { useStableEvent } from "@/lib/useStableEvent";
 import { useTheme } from "@/lib/theme";
 import { toastError } from "@/lib/toast";
+import { noteErrorKind } from "@/lib/noteFailures";
 import {
   CONTEXT_STATUS_DATA_TYPE,
   isContextStatus,
@@ -430,7 +431,8 @@ function ChatSurface({
         setContextStatus(part.data);
       }
     },
-    onError: () => {
+    onError: (error) => {
+      noteErrorKind("chat", "a reply failed", error);
       setContextStatus(null);
       setMessages((current) =>
         current.filter(
@@ -547,7 +549,10 @@ function ChatSurface({
     chatQueue.queue.pause();
     void generation
       .cancel()
-      .catch((error) => toastError(i18n.t("chat.errors.stopResponseTitle"), error));
+      .catch((error) => {
+        noteErrorKind("chat", "could not stop a reply", error);
+        toastError(i18n.t("chat.errors.stopResponseTitle"), error);
+      });
   }, [generation, chatQueue.queue]);
 
   const streaming = status === "streaming" || status === "submitted";
@@ -986,8 +991,10 @@ function ChatSurface({
       { id: chatId, messageId },
       {
         onSuccess: ({ id }) => openChat(id),
-        onError: (error) =>
-          toastError(i18n.t("chat.messages.forkFailed"), error),
+        onError: (error) => {
+          noteErrorKind("chat", "could not fork a chat", error);
+          toastError(i18n.t("chat.messages.forkFailed"), error);
+        },
       },
     );
   }
@@ -1008,12 +1015,13 @@ function ChatSurface({
     if (held || voice.busy || streaming || !chatPersisted || handingOff.current) return;
     handingOff.current = true;
     void startHandOff(messageId)
-      .catch(() =>
+      .catch((error) => {
+        noteErrorKind("chat", "could not hand off to an agent", error);
         toastError(
           t("chat.messages.handOffFailed"),
           t("chat.errors.tryAgain"),
-        ),
-      )
+        );
+      })
       .finally(() => {
         handingOff.current = false;
       });
@@ -1026,7 +1034,8 @@ function ChatSurface({
         queryKey: queryKeys.agentConnections(baseURL),
         queryFn: fetchAgentConnections,
       });
-    } catch {
+    } catch (error) {
+      noteErrorKind("chat", "could not load the agents to hand off to", error);
       toastError(
         t("chat.messages.handOffFailed"),
         t("chat.errors.tryAgain"),

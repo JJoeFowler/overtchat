@@ -1,3 +1,4 @@
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import type {
   AgentCollaborationMode,
   AgentGoal,
@@ -1652,13 +1653,19 @@ export class CodexRuntimeClient implements AgentRuntimeClient {
   private async openThread(): Promise<void> {
     await this.server.ready();
     const modelPromise = this.server.request("model/list", { limit: 200 });
-    const configPromise = this.server.request("config/read", {}).catch(() => null);
+    // Without these three, Codex's own defaults are used. An older version may
+    // not know them, which is why the session goes on.
+    const missing = (what: string) => (error: unknown) => {
+      noteErrorKind("agents", "could not read a setting of the coding agent", error, { provider: "codex", what });
+      return null;
+    };
+    const configPromise = this.server.request("config/read", {}).catch(missing("config"));
     const savedConfigPromise = this.server
       .request("getUserSavedConfig", {})
-      .catch(() => null);
+      .catch(missing("saved config"));
     const collaborationModePromise = this.server
       .request("collaborationMode/list", {})
-      .catch(() => null);
+      .catch(missing("collaboration modes"));
     this.modelResponse = await modelPromise;
     const savedConfig = await savedConfigPromise;
     const resolvedConfig = await configPromise;
@@ -1876,7 +1883,9 @@ export class CodexRuntimeClient implements AgentRuntimeClient {
       }
       this.goalsSupported = true;
       this.goal = parseGoal(response.goal);
-    } catch {
+    } catch (error) {
+      // An older Codex doesn't know goals, but any other failure hides them too.
+      noteErrorKind("agents", "goals are switched off", error, { provider: "codex" });
       this.goalsSupported = false;
       this.goal = null;
     }

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { useTranslation } from "react-i18next";
 import { Download, LoaderCircle, RotateCw, TriangleAlert } from "lucide-react";
+import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { UpdateActionTooltip } from "@/components/UpdateActionTooltip";
 import { toast } from "@/components/ui/toast";
@@ -13,6 +14,27 @@ import { desktopUpdateLabel, useDesktopUpdate } from "@/lib/useDesktopUpdate";
 import { motionClasses } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
+/**
+ * The button that checks for, downloads and installs an update of the desktop
+ * app: one button whose meaning follows the update's state.
+ *
+ * @remarks
+ * The desktop app owns the update and reports its state; this component only
+ * shows it and passes on clicks. In a browser there is no state, so nothing is
+ * drawn. The sidebar also hides it while there's nothing to do (idle, checking
+ * or unsupported). The settings page keeps it visible, with its words, so that
+ * a person can check by hand.
+ *
+ * The button is off while a click is being handled and while the app is
+ * checking, downloading or installing. An app that can't update itself gets a
+ * link to the downloads page instead of a button.
+ *
+ * @param props.alwaysVisible - Show the button, with a text, even when there is
+ *   nothing to do. Off by default, for the sidebar.
+ * @param props.onServerUpdate - Opens the server's update instructions. Used
+ *   when the app's update is blocked until the server is updated. Without it, a
+ *   message explains the block.
+ */
 export function DesktopUpdateAction({ alwaysVisible = false, onServerUpdate }: {
   alwaysVisible?: boolean;
   onServerUpdate?: () => void;
@@ -33,6 +55,17 @@ export function DesktopUpdateAction({ alwaysVisible = false, onServerUpdate }: {
   const Icon = busy ? LoaderCircle : ready || state.status === "error" ? RotateCw
     : state.status === "blocked" ? TriangleAlert : Download;
 
+  /**
+   * Does what the update's current state calls for.
+   *
+   * In order: a ready update first asks for confirmation, because installing
+   * restarts the app; a blocked one leads to the server's update; after that,
+   * `ready` installs, `available` and `error` download (after an error that is
+   * the retry, whatever had failed), and every other state checks for updates.
+   * A failure is noted with the state it happened in and shown as a message.
+   *
+   * @param confirmed - True only from the confirmation dialog's button.
+   */
   async function act(confirmed = false) {
     const bridge = desktopBridge();
     if (!bridge || !state || busy) return;
@@ -48,6 +81,7 @@ export function DesktopUpdateAction({ alwaysVisible = false, onServerUpdate }: {
       else if (["available", "error"].includes(state.status)) await bridge.downloadUpdate();
       else await bridge.checkForUpdates();
     } catch (error) {
+      noteErrorKind("desktop", "updating the app failed", error, { state: state.status });
       toast.error({ title: t("app.desktopUpdate.failedTitle"), description: getErrorMessage(error, t("app.desktopUpdate.failedFallback")) });
     } finally { setPending(false); }
   }

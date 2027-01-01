@@ -1,6 +1,11 @@
 package expo.modules.twowayaudio
 
 import AudioEngine
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.content.Context
+import android.os.Build
+import android.os.Handler
 import androidx.core.os.bundleOf
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -65,6 +70,17 @@ class ExpoTwoWayAudioModule : Module() {
              } ?: false
          }
 
+         Function("earlierExits") {
+             earlierExits()
+         }
+
+         Function("nativeNotes") {
+             NativeNotes.read()
+         }
+
+         Function("keepCrashMessages") { keep: Boolean ->
+             NativeNotes.keepMessages = keep
+         }
          Function("tearDown") {
              audioEngine?.tearDown()
              audioEngine = null
@@ -134,6 +150,41 @@ class ExpoTwoWayAudioModule : Module() {
             ON_RECORDING_CHANGE_EVENT,
             ON_AUDIO_INTERRUPTION_EVENT
         )
+    }
+
+    /** Why Android ended this app the last few times. */
+    private fun earlierExits(): List<Map<String, Any?>> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+        val context = appContext.reactContext ?: return emptyList()
+        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+
+        return manager.getHistoricalProcessExitReasons(context.packageName, 0, 10).map { exit ->
+            mapOf(
+                "at" to exit.timestamp.toDouble(),
+                "reason" to exitReason(exit.reason),
+                "status" to exit.status,
+                "importance" to exit.importance,
+                "description" to exit.description,
+                "memoryMb" to (exit.pss / 1024).toInt()
+            )
+        }
+    }
+
+    private fun exitReason(reason: Int): String = when (reason) {
+        ApplicationExitInfo.REASON_EXIT_SELF -> "closed itself"
+        ApplicationExitInfo.REASON_SIGNALED -> "killed by a signal"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "low memory"
+        ApplicationExitInfo.REASON_CRASH -> "crash"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"
+        ApplicationExitInfo.REASON_ANR -> "not responding"
+        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "failed to start"
+        ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "permission changed"
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "used too much"
+        ApplicationExitInfo.REASON_USER_REQUESTED -> "closed by the person"
+        ApplicationExitInfo.REASON_USER_STOPPED -> "user stopped"
+        ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "something it needs ended"
+        ApplicationExitInfo.REASON_OTHER -> "other"
+        else -> "unknown ($reason)"
     }
 
     private fun setupCallbacks() {

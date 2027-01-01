@@ -1,5 +1,6 @@
 import { PassThrough } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { keepNotes } from "@overtchat/shared/diagnostics";
 
 
 const mocks = vi.hoisted(() => ({
@@ -250,6 +251,9 @@ describe("CodexAppServer", () => {
     server.onNotification(() => {
       throw new Error("consumer crashed");
     });
+    // Catches: an event that never reaches the chat, and nobody knows.
+    const kept = vi.fn();
+    keepNotes(kept);
     await server.ready();
 
     expect(() =>
@@ -257,6 +261,12 @@ describe("CodexAppServer", () => {
         `${JSON.stringify({ jsonrpc: "2.0", method: "turn/started" })}\n`,
       ),
     ).not.toThrow();
+    await vi.waitFor(() => expect(kept).toHaveBeenCalledOnce());
+    expect(kept.mock.calls[0][0]).toMatchObject({
+      area: "agents", what: "an event of the coding agent was lost", details: { error: "Error", method: "turn/started" },
+    });
+    expect(JSON.stringify(kept.mock.calls)).not.toContain("consumer crashed");
+    keepNotes(null);
     await server.stop();
   });
 });

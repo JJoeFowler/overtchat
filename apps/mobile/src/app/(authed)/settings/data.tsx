@@ -9,15 +9,58 @@ import {
   Section,
   Row,
   Label,
+  QueryState,
+  Toggle,
   useAction,
 } from "@/components/settings/SettingsUI";
 import { authFetch, getApiBase } from "@/lib/api";
+import { ERROR_DETAIL_PATH, type ErrorDetail } from "@overtchat/shared/diagnostics";
+import { getAuthClient } from "@/lib/auth/client";
+import { followErrorDetail } from "@/lib/diagnostics";
+import { settingsRequest, useSettingsQuery } from "@/lib/queries/settings";
 import { queryKeys } from "@/lib/queries/keys";
+
+/** Settings requests add "/api" themselves. */
+const DETAIL_PATH = ERROR_DETAIL_PATH.replace(/^\/api/, "");
+
+/**
+ * The settings page for the person's data: saving everything as a file, reading
+ * such a file back, and, for administrators, how much the error log keeps.
+ *
+ * One action runs at a time, through `useAction`, which also notes and holds
+ * its failure. `result` is the sentence about the last one that worked.
+ *
+ * The switch for full errors appears when the server has said how it is set. It
+ * applies to the server and to every device that uses it, so only
+ * administrators see it.
+ */
 export default function Data() {
   const { t } = useTranslation();
   const action = useAction();
   const [result, setResult] = useState("");
   const client = useQueryClient();
+  const isAdmin = getAuthClient().useSession().data?.user.role === "admin";
+  const errorDetail = useSettingsQuery<ErrorDetail>(DETAIL_PATH, true);
+  /**
+   * Changes on the server whether notes may quote full errors, and lets this
+   * phone follow at once. The value that the server gives back is used, not the
+   * one that was asked for. Without the last step, the phone would go on as
+   * before until it next asks.
+   *
+   * @param fullErrors - Whether error messages are kept in full. They can
+   *   contain private words.
+   * @throws If the server refuses; `useAction` shows it.
+   */
+  async function changeErrorDetail(fullErrors: boolean) {
+    const saved = await settingsRequest<ErrorDetail>(DETAIL_PATH, "PUT", { fullErrors });
+    client.setQueryData(queryKeys.settings(DETAIL_PATH), saved);
+    followErrorDetail(saved);
+  }
+  /**
+   * Saves everything as one JSON file in a folder that the person picks.
+   * Closing the picker ends it without a message. The file's name has the date
+   * and time, without the characters that some systems don't allow in names.
+   */
   async function exportData() {
     setResult("");
     let directory: Directory;
@@ -39,6 +82,13 @@ export default function Data() {
     file.writeSync(new Uint8Array(await response.arrayBuffer()));
     setResult(t("data.mobile.export.saved"));
   }
+  /**
+   * Lets the person choose a file, asks once more, and sends it to the server.
+   * Files above 50 MB are refused before anything is sent. Afterwards the lists
+   * of chats, projects and memories are read again. The phone's temporary copy
+   * is deleted once the sending has ended, also after a failure. It stays if
+   * the file was too large or the question was answered with "Cancel".
+   */
   async function selectImport() {
     const selection = await DocumentPicker.getDocumentAsync({
       type: [
@@ -134,6 +184,22 @@ export default function Data() {
           onPress={() => void action.run(selectImport)}
         />
       </Section>
+      {isAdmin && (
+        <Section
+          title={t("data.errorLog.title")}
+          description={t("data.errorLog.fullErrorsDescription")}
+        >
+          <QueryState query={errorDetail} />
+          {errorDetail.data && (
+            <Toggle
+              title={t("data.errorLog.fullErrors")}
+              value={errorDetail.data.fullErrors}
+              disabled={action.busy}
+              onChange={(next) => void action.run(() => changeErrorDetail(next))}
+            />
+          )}
+        </Section>
+      )}
       {action.error && <Label error>{action.error}</Label>}
       {result && <Label>{result}</Label>}
     </SettingsPage>

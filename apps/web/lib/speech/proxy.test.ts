@@ -6,6 +6,9 @@ vi.mock("@/lib/db/serverCapabilities", () => ({
   getServerCapability: capability,
 }));
 import { proxySpeech, proxyTranscription } from "./proxy";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -191,6 +194,10 @@ for (const service of ["stt", "tts"] as const) {
       expect(body.code).toBe("speech_unreachable");
       expect(body.error).toContain("Couldn't reach");
       expect(body.error).not.toMatch(/set up|setup|configured/);
+      // The log says which of the two services it was.
+      expectNote(notes, "speech", "reaching the speech provider failed", {
+        service, error: "TypeError: fetch failed",
+      });
     });
 
     it("reports missing configuration only when no endpoint is configured", async () => {
@@ -235,6 +242,10 @@ for (const service of ["stt", "tts"] as const) {
         expect(JSON.stringify(body)).not.toMatch(
           /private-key|internal-host|traceback|<html>/,
         );
+        // The log keeps the provider's own status, which can differ from the
+        // one that the app gets, and never its text.
+        expectNote(notes, "speech", "the speech provider refused a request", { service, status });
+        expect(JSON.stringify(notes)).not.toContain("private-key");
       },
     );
 
@@ -282,6 +293,41 @@ it("does not turn a malformed successful transcription into 'no speech detected'
   expect(await response.json()).toMatchObject({
     code: "speech_invalid_response",
   });
+});
+
+/**
+ * Both look the same to the person who dictated, but have different causes: a
+ * service that speaks another language, and a connection that broke. The answer
+ * can contain what was said, so only its size may be noted.
+ */
+it("notes an answer that breaks off or is not JSON", async () => {
+  // Arrange, Act and Assert: an answer that isn't JSON.
+  capability.mockReturnValue(configured);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("private words")));
+  expect((await proxyTranscription(transcribeRequest())).status).toBe(502);
+  expectNote(notes, "speech", "the speech provider's answer could not be read", { size: 13, error: "SyntaxError" });
+
+  // Arrange, Act and Assert: an answer that ends in the middle. The spoken
+  // words are in neither note.
+  const broken = new ReadableStream({ start: (controller) => controller.error(new TypeError("terminated")) });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(broken)));
+  expect((await proxyTranscription(transcribeRequest())).status).toBe(502);
+  expectNote(notes, "speech", "reading the speech provider's answer failed", { error: "TypeError: terminated" });
+  expect(JSON.stringify(notes)).not.toContain("private words");
+});
+
+/**
+ * The phone's connection can break in the middle of a recording. Catches: an
+ * upload that was cut off and looks in the log like an app that sent nothing.
+ */
+it("notes a recording that did not arrive whole", async () => {
+  capability.mockReturnValue(configured);
+  const response = await proxyTranscription(new Request("http://app.test/api/transcribe", {
+    method: "POST", body: "--x\r\nprivate words", headers: { "Content-Type": "multipart/form-data; boundary=x" },
+  }));
+  expect(response.status).toBe(400);
+  expectNote(notes, "speech", "a recording did not arrive whole", {});
+  expect(JSON.stringify(notes)).not.toContain("private words");
 });
 
 it("preserves text responses used by speech API consumers", async () => {
