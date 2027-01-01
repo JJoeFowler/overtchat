@@ -1,12 +1,21 @@
 import "server-only";
 import { listOpenAIModels } from "@/lib/providers/server/http";
 import { applyOpenAIReasoningLevel } from "@/lib/providers/server/adapters/cloud-reasoning";
+import { catalogCapabilitiesFor } from "@/lib/providers/server/model-catalog";
 import { createOpenAIResponsesModel } from "@/lib/providers/server/transports";
 import type { ProviderAdapter } from "@/lib/providers/server/types";
 
 export const openAIAdapter: ProviderAdapter = {
   id: "openai",
   acceptsReasoningLevel: true,
+  /**
+   * Connects to a model through OpenAI's Responses API.
+   *
+   * @param config - The model's settings.
+   * @returns The model, the options that it starts with, which the
+   *   administrator's own options replace, and how the options are changed for
+   *   the SDK.
+   */
   createLanguageModel(config) {
     return {
       model: createOpenAIResponsesModel({
@@ -17,6 +26,17 @@ export const openAIAdapter: ProviderAdapter = {
         model: config.model,
       }),
       providerOptionsKey: "openai",
+      // Replies are sent back in full instead of by the ID of OpenAI's copy.
+      // OpenAI keeps no copy of a reply that was cut off, so its ID would make
+      // every later message in that chat fail.
+      defaultProviderOptions: {
+        store: false,
+        // Without a copy, reasoning can only be sent back encrypted. The SDK
+        // asks for that by itself only for the model names it knows.
+        ...(catalogCapabilitiesFor("openai", config.model)?.reasoning
+          ? { include: ["reasoning.encrypted_content"] }
+          : {}),
+      },
       transformProviderOptions: (options) =>
         applyOpenAIReasoningLevel(options, config.reasoningLevel),
       promptCacheKind: "openai",

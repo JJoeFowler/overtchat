@@ -53,16 +53,20 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { I18nProvider } from "@/components/I18nProvider";
 import { getAuthClient } from "@/lib/auth/client";
 import { LAUNCH_SESSION_WAIT_MS, sessionKnown } from "@/lib/auth/launch";
+import { notePromiseErrors } from "@/lib/promiseErrors";
 import { clearCachedImages } from "@/lib/imageCache";
 import { retryFailedQuery } from "@/lib/queries/chatMessages";
 import { attachDeviceCache } from "@/lib/queries/deviceCache";
+import { holdQueriesOffScreen } from "@/lib/queries/onScreen";
 import { clearDeviceCache, trimDeviceCache } from "@/lib/queries/deviceCacheStore";
 import { useServerUrl } from "@/lib/server-url";
 import { useTheme } from "@/lib/theme";
+import { endHeldVoiceCall } from "@/lib/voice/heldCall";
 
 export { RouteErrorBoundary as ErrorBoundary } from "@/components/RouteErrorBoundary";
 
 SplashScreen.preventAutoHideAsync();
+holdQueriesOffScreen();
 
 // Must be stored in EAS with plain-text visibility: releases build with
 // `eas build --local`, which never receives secret-visibility variables.
@@ -84,12 +88,41 @@ if (SENTRY_DSN) {
       process.env.EXPO_PUBLIC_SENTRY_ENVIRONMENT ??
       (__DEV__ ? "development" : "production"),
   });
+  // Sentry has just taken the engine's one place for promise errors from the
+  // log. The log takes it back and hands each error on, with the same facts
+  // that Sentry's own tracker (reactnativeerrorhandlers.js) sends. "handled" is
+  // true there too, because such an error doesn't end the app and must not
+  // count as a crash.
+  notePromiseErrors((id, error) => {
+    Sentry.captureException(error, {
+      data: { id },
+      originalException: error,
+      mechanism: { handled: true, type: "onunhandledrejection" },
+    });
+  });
 } else if (__DEV__) {
   console.warn(
     "[sentry] EXPO_PUBLIC_SENTRY_DSN is unset — crash reporting is disabled.",
   );
 }
 
+/**
+ * Whether the sound was set, which happens once for as long as the app runs.
+ * Android can build the window again during a voice call, and setting the sound
+ * then would take the call off its headset.
+ */
+let soundIsSet = false;
+
+/**
+ * The outermost frame of the app: fonts, language, gestures, keyboard, sheets,
+ * and then the screens.
+ *
+ * Nothing is drawn until the fonts are there or have failed. The sound is set
+ * so that it also plays when the phone is silenced, and only once, for the
+ * reason at `soundIsSet`. The color behind the screens follows the app's look.
+ * If the phone refuses one of these two, that is noted and the app starts all
+ * the same.
+ */
 function RootLayout() {
   const { colors, scheme } = useTheme();
   const navigationRef = useNavigationContainerRef();
@@ -120,6 +153,8 @@ function RootLayout() {
   });
 
   useEffect(() => {
+    if (soundIsSet) return;
+    soundIsSet = true;
     setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(
       (error) => noteError("app", "could not set up sound", error),
     );
@@ -184,6 +219,25 @@ function AuthRoutes({ backgroundColor }: { backgroundColor: string }) {
   );
 }
 
+/**
+ * Gives the screens the session of one server, and a store of loaded data that
+ * belongs to one account.
+ *
+ * The store's key is the account, so another person on the same phone never
+ * sees what was loaded for the first.
+ *
+ * Signing out has three effects here: the phone's copies of chats are deleted,
+ * the cached pictures too, and a call that goes on without its screen is ended.
+ * The first two happen only when the person was signed in before. The call ends
+ * whenever the server has said that nobody is signed in; a check that is still
+ * running is no answer yet.
+ *
+ * @param serverUrl - The server.
+ * @param launched - Whether the first screens are up, or the launch has waited
+ *   `LAUNCH_SESSION_WAIT_MS` for them.
+ * @param onReady - Called when the first screen can be shown.
+ * @param backgroundColor - The color behind the screens.
+ */
 function SessionRoutes({
   serverUrl,
   launched,
@@ -209,6 +263,11 @@ function SessionRoutes({
     }
     wasSignedIn.current = signedIn;
   }, [signedIn]);
+  // A call that goes on without its screen ends with the session too.
+  const signedOut = !signedIn && !session.isPending;
+  useEffect(() => {
+    if (signedOut) endHeldVoiceCall("signed out");
+  }, [signedOut]);
   return (
     <QueryClientScope
       key={userId}
@@ -246,7 +305,14 @@ function QueryClientScope({
   // changes, so server state can never bleed across either identity boundary.
   const [{ client, cache }] = useState(() => {
     const client = new QueryClient({
-      defaultOptions: { queries: { retry: retryFailedQuery } },
+      defaultOptions: {
+        queries: {
+          retry: retryFailedQuery,
+          // Coming back to the app loads nothing by itself. What has to be new
+          // then says so where it is used.
+          refetchOnWindowFocus: false,
+        },
+      },
     });
     return {
       client,

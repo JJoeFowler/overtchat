@@ -64,6 +64,7 @@ import { useChatPreferences } from "@/lib/chatPreferences";
 import { sameItems, shallowEqual } from "@/lib/equal";
 import { useTheme } from "@/lib/theme";
 import { noteLinkFailed } from "@/lib/noteFailures";
+import { everyOnScreen } from "@/lib/onScreen";
 import { CalendarLogo } from "../CalendarLogo";
 import { GmailLogo } from "../GmailLogo";
 import { CodeBlock } from "./CodeBlock";
@@ -156,8 +157,7 @@ function ChainOfThoughtView({
         }
       };
       tick();
-      const id = setInterval(tick, 1000);
-      return () => clearInterval(id);
+      return everyOnScreen(tick, 1000);
     }
     if (startedAtRef.current != null && !settledRef.current) {
       settledRef.current = true;
@@ -842,6 +842,15 @@ function SearchStep({ part }: { part: WebSearchPart }) {
   );
 }
 
+/**
+ * One page found by a web search: its icon, title and site. A tap opens it in
+ * the browser. If the phone can't, that is noted without the address, which
+ * would tell what was searched for.
+ *
+ * @param result - The page found.
+ * @param first - Whether it is the first of the list, which has no line above
+ *   it.
+ */
 function ResultRow({
   result,
   first,
@@ -883,6 +892,18 @@ function ResultRow({
   );
 }
 
+/**
+ * One page or picture that the model read. It shows whichever applies: the
+ * error, the picture that was fetched, or the page with its title.
+ *
+ * A fetched picture is loaded from the server, which needs the sign-in cookie.
+ * Until that is read, the row is there without its picture. While a page is
+ * still being read, an indicator and "Reading…" stand in its place. The domain
+ * stands there when the call has ended without a title. A tap opens the page in
+ * the browser, and a failure of that is noted without the address.
+ *
+ * @param part - The tool call, in whatever state it is.
+ */
 function FetchStep({ part }: { part: FetchUrlPart }) {
   const { colors, fonts } = useTheme();
   const { t } = useTranslation();
@@ -1144,8 +1165,14 @@ function GmailStep({ part }: { part: GmailToolPart }) {
 }
 
 /**
- * A Google Calendar tool call: the events that were listed, or the one that
- * was added, changed or deleted, with times and titles but never descriptions.
+ * A Google Calendar tool call: the events that were listed, or the one that was
+ * added, changed or deleted, with times and titles but never descriptions.
+ *
+ * A long list shows its first rows and a button for the rest. An event with an
+ * address opens in Google Calendar. If the phone can't open it, that is noted
+ * without the address, which belongs to a private calendar.
+ *
+ * @param part - The tool call, in whatever state it is.
  */
 function CalendarStep({ part }: { part: CalendarToolPart }) {
   const { colors, fonts } = useTheme();

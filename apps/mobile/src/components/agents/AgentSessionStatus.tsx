@@ -4,6 +4,7 @@ import { StyleSheet, View } from "react-native";
 import Animated, {
   Easing,
   ReduceMotion,
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -14,6 +15,7 @@ import {
   type AgentSessionState,
 } from "@overtchat/shared/agent-attention";
 import { useTheme, type Theme } from "@/lib/theme";
+import { useAppActive } from "@/lib/useAppActive";
 
 export { agentSessionStateLabel };
 
@@ -93,7 +95,11 @@ export function AgentSessionStatusIcon({
 /** A dot with a quarter arc turning around it: the one state that moves. */
 function AgentWorkingRing({ size, color }: { size: number; color: string }) {
   const turn = useSharedValue(0);
+  const inFront = useAppActive();
   useEffect(() => {
+    // During a call the library may keep its loops running out of sight.
+    if (!inFront) return;
+    turn.value = 0;
     turn.value = withRepeat(
       withTiming(360, {
         duration: 900,
@@ -102,7 +108,8 @@ function AgentWorkingRing({ size, color }: { size: number; color: string }) {
       }),
       -1,
     );
-  }, [turn]);
+    return () => cancelAnimation(turn);
+  }, [turn, inFront]);
   const spin = useAnimatedStyle(() => ({
     transform: [{ rotate: `${turn.value}deg` }],
   }));

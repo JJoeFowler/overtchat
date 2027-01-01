@@ -122,6 +122,7 @@ vi.mock("react-native", async () => {
   return {
     View,
     StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1, absoluteFill: {} },
+    AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
     Platform: { OS: "ios", select: (options: { ios?: unknown; default?: unknown }) => options.ios ?? options.default },
     AccessibilityInfo: {
       isScreenReaderEnabled: async () => mocks.screenReader,
@@ -517,6 +518,7 @@ vi.mock("react-native-reanimated", async () => {
   return {
     default: { View }, FadeIn: transition, ReduceMotion: { System: "system" },
     Easing: { linear: "linear" },
+    cancelAnimation: () => {},
     useSharedValue: (value: number) => useRef({ value }).current,
     useAnimatedStyle: (style: () => unknown) => style(),
     withTiming: (value: number) => value,

@@ -30,6 +30,7 @@ import {
   agentConnectionTarget,
   agentTargetKey,
 } from "@/lib/agents/workspaces";
+import { everyOnScreen } from "@/lib/onScreen";
 import { useSettingsQuery, settingsRequest } from "@/lib/queries/settings";
 import { toastSuccess } from "@/lib/toast";
 
@@ -122,11 +123,10 @@ function ConnectionList() {
   const refetchConnections = connections.refetch;
   useEffect(() => {
     if (!watching) return;
-    const timer = setInterval(() => {
+    return everyOnScreen(() => {
       void refetchHosts();
       void refetchConnections();
     }, 3_000);
-    return () => clearInterval(timer);
   }, [watching, refetchHosts, refetchConnections]);
   const createPairing = (
     request: HostConnectorPairingRequest,

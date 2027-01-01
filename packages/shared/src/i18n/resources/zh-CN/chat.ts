@@ -511,8 +511,12 @@ export const chat: Translation["chat"] = {
     tpsValue: "{{value}} token/秒",
   },
   voice: {
+    silentMicrophone:
+      "尚未从你的麦克风听到任何声音。如果你已经说话，请检查麦克风是否已开启并获得授权，以及是否选择了正确的麦克风。",
     status: {
       connecting: "正在连接",
+      reconnecting: "正在重新连接…",
+      disconnected: "没有连接",
       userSpeaking: "正在聆听",
       thinking: "正在思考",
       assistantSpeaking: "正在说话",
@@ -529,6 +533,8 @@ export const chat: Translation["chat"] = {
     historyConnectFailed: "无法连接语音历史记录。",
     connectionEnded: "语音连接已断开。请结束语音并重新连接。",
     notConfirmedSent: "未能确认是否已发送。请先查看对话再决定是否重发。",
+    reconnectingHint: "恢复网络后通话会自动继续",
+    disconnectedHint: "请点按“重试”或结束通话",
     endAndRetry: "请结束会话后重试",
     subtitleMuted: "{{model}} · 麦克风已静音",
     subtitleActive: "{{model}} · 实时语音",
@@ -808,9 +814,13 @@ export const chat: Translation["chat"] = {
       requiresUpdateSentence: "实时语音需要更新手机应用。",
       endBeforePlayback: "请先结束实时语音，再播放消息。",
       keepOpen: "请保持 OvertChat 在前台打开以使用实时语音。",
+      callNotification: "语音会话进行中",
+      callNotificationEnd: "结束",
       allowMicrophone: "请在设置中允许访问麦克风以开始实时语音。",
       audioInterrupted: "音频中断，语音已结束。准备好后请重新开始语音。",
       initAudioFailed: "无法初始化语音音频。",
+      microphonePaused:
+        "其他应用正在使用声音或麦克风。使用结束后，语音通话将继续。",
       microphoneInUse: "麦克风正被占用，请等待其他音频结束后重试。",
       ending: "正在结束",
       endingError: "无法结束语音，请检查网络连接并再次轻点“结束”。",

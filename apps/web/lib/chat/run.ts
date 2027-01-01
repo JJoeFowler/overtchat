@@ -1,6 +1,7 @@
 import { noteError } from "@overtchat/shared/diagnostics";
 import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { withResponseStyle, withTurnResponseStyle } from "@/lib/chat/response-style";
+import { withStoppedStepAsText } from "@/lib/chat/cut-off-replies";
 import { withReplayableToolCalls } from "@/lib/chat/tool-replay";
 import { notifyChatComplete } from "@/lib/notifications/chat";
 import {
@@ -1275,7 +1276,9 @@ export async function runChat(
                     codeExecutionFiles(part).length > 0),
                 ),
             ]
-          : responseMessage.parts;
+          : isAborted
+            ? withStoppedStepAsText(responseMessage.parts)
+            : responseMessage.parts;
         const savedMetadata = streamError && continueMessage
           ? continueMessage.metadata
           : responseMessage.metadata;

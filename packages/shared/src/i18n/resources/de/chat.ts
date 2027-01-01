@@ -544,8 +544,12 @@ export const chat = {
     tpsValue: "{{value}} Tok./s",
   },
   voice: {
+    silentMicrophone:
+      "Von deinem Mikrofon kam bisher kein Ton. Falls du gesprochen hast, prüfe, ob es eingeschaltet und erlaubt ist und ob das richtige ausgewählt ist.",
     status: {
       connecting: "Verbindung wird hergestellt",
+      reconnecting: "Verbindung wird wiederhergestellt…",
+      disconnected: "Keine Verbindung",
       userSpeaking: "Hört dir zu",
       thinking: "Denkt nach",
       assistantSpeaking: "Spricht",
@@ -567,6 +571,8 @@ export const chat = {
       "Die Sprachverbindung wurde getrennt. Beende die Sprachunterhaltung und starte sie neu.",
     notConfirmedSent:
       "Senden nicht bestätigt. Prüfe die Unterhaltung, bevor du erneut sendest.",
+    reconnectingHint: "Das Gespräch geht von selbst weiter, sobald du verbunden bist",
+    disconnectedHint: "Tippe auf „Erneut versuchen“ oder beende das Gespräch",
     endAndRetry: "Beende die Sitzung und versuche es erneut",
     subtitleMuted: "{{model}} · Mikrofon stummgeschaltet",
     subtitleActive: "{{model}} · Sprachunterhaltung",
@@ -879,11 +885,15 @@ export const chat = {
       endBeforePlayback:
         "Beende die Sprachunterhaltung, bevor du eine Nachricht abspielst.",
       keepOpen: "Lass OvertChat während der Sprachunterhaltung geöffnet.",
+      callNotification: "Sprachunterhaltung läuft",
+      callNotificationEnd: "Beenden",
       allowMicrophone:
         "Erlaube den Mikrofonzugriff in den Einstellungen, um eine Sprachunterhaltung zu starten.",
       audioInterrupted:
         "Die Audioverbindung wurde unterbrochen und die Sprachunterhaltung beendet. Du kannst sie neu starten, sobald du bereit bist.",
       initAudioFailed: "Das Audiosystem für die Sprachunterhaltung konnte nicht gestartet werden.",
+      microphonePaused:
+        "Eine andere App verwendet den Ton oder das Mikrofon. Das Gespräch geht weiter, sobald sie fertig ist.",
       microphoneInUse:
         "Das Mikrofon wird gerade verwendet. Versuche es erneut, sobald es wieder frei ist.",
       ending: "Wird beendet",

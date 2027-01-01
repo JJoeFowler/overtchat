@@ -6,13 +6,18 @@ import { i18n } from "@overtchat/shared/i18n";
 import { snapshot } from "@/lib/agents/test-fixtures";
 import { called, fail, failing, failure, fakes, press, props, reset, show, shownText, use } from "@/testing/fakes";
 import { expectKind, expectNote, log, startLog } from "@/testing/notes";
+import { endHeldVoiceCall, holdVoiceCall, type VoiceCall } from "@/lib/voice/heldCall";
 
 // Every screen that notes a failure, with the device and the app's own modules
 // standing in: each test causes the failure, then reads the log.
 vi.mock("react-native", async () => (await import("@/testing/fakes")).reactNative());
 vi.mock("expo-router", async () => (await import("@/testing/fakes")).router());
 vi.mock("react-native-popover-view", async () => (await import("@/testing/fakes")).fakeModule({ PopoverPlacement: {} }));
-vi.mock("@tanstack/react-query", async () => (await import("@/testing/fakes")).fakeModule({ QueryClient: class {} }));
+vi.mock("@tanstack/react-query", async () => (await import("@/testing/fakes")).fakeModule({
+  QueryClient: class {},
+  focusManager: { setEventListener() {} },
+  notifyManager: { setScheduler() {} },
+}));
 vi.mock("@sentry/react-native", async () => (await import("@/testing/fakes")).sentry());
 vi.mock("@overtchat/agent-bridge", async (original) => (await import("@/testing/fakes")).partly(await original()));
 vi.mock("@overtchat/shared", async (original) => (await import("@/testing/fakes")).partly(await original()));
@@ -325,6 +330,36 @@ describe("a chat", () => {
     expect(JSON.stringify(log())).not.toContain("typed words");
   });
 
+  describe("with a voice call that lost its screen", () => {
+    const busy = { useMobileVoice: { busy: true, available: true, status: "listening", cleanupPending: false } };
+    afterEach(() => endHeldVoiceCall("signed out"));
+
+    it.each([
+      ["load", { isPending: true }, false],
+      ["fail to load", { error: failure }, true],
+    ])("shows the call's End button while the messages %s, and takes them afterwards", async (_, query, failed) => {
+      const { nextChatSeed } = await vi.importActual<typeof import("@/lib/chat/chatSeed")>("@/lib/chat/chatSeed");
+      holdCall();
+      await open({ ...busy, nextChatSeed, useAwaitingServer: false, useChatMessages: failing(query) });
+      expect(props("Composer")).toMatchObject({ voiceActive: true, endVoiceDisabled: false });
+      expect(fakes.drawn.some(({ name }) => name === "ErrorNotice")).toBe(failed);
+
+      const [first, spoken] = [{ id: "first" }, { id: "spoken" }];
+      const answer = failing({ data: { messages: [first] } });
+      fakes.answers.useChatMessages = answer;
+      setMessages.mockClear();
+      const { default: Screen } = await import("@/app/(authed)/(drawer)/chat");
+      await show(<Screen />);
+      const take = setMessages.mock.calls[0][0] as (current: object[]) => object[];
+      expect(take([spoken])).toEqual([first, spoken]);
+    });
+
+    it("waits for the messages of any other chat", async () => {
+      await open({ ...busy, useChatMessages: failing({ isPending: true }) });
+      expect(fakes.drawn.some(({ name }) => name === "Composer")).toBe(false);
+    });
+  });
+
   it("notes a reply that could not be stopped", async () => {
     await open();
     await use("Composer", "onStop");
@@ -565,4 +600,44 @@ it("starts although the sound and the background can't be set", async () => {
   expectNote("app", "could not set up sound", { error: "RangeError: private words" });
   expectNote("app", "could not set the background color", { error: "RangeError: private words" });
   expect(props("Stack.Screen")).toBeTruthy();
+
+  // Android built the window again, perhaps during a voice call.
+  await show(null);
+  await show(<Layout />);
+  expect(called("setAudioModeAsync")).toHaveLength(1);
+});
+
+/** A voice call that lost its screen. */
+function holdCall() {
+  const end = vi.fn(async () => {});
+  const session = {
+    end, dispose() {}, subscribe: () => () => {}, hasSpoken: true,
+    getSnapshot: () => ({ status: "listening", error: null }),
+  } as unknown as VoiceCall["session"];
+  holdVoiceCall({
+    chatId: "c", projectId: null, isNew: false, session, screen: null, isCurrent: () => true, stopListening() {},
+  }, "the chat closed");
+  return end;
+}
+
+it("ends a call that goes on without its screen when the person is signed out", async () => {
+  vi.stubGlobal("__DEV__", false);
+  const auth = { data: { user: { id: "u" } } as object | null, isPending: false, isRefetching: false };
+  fakes.answers = {
+    getAuthClient: { useSession: () => ({ ...auth }) },
+    useFonts: [true, null],
+    setAudioModeAsync: async () => {},
+    setBackgroundColorAsync: async () => {},
+    getChatQueueStore: { clear() {} },
+  };
+  const { default: Layout } = await import("@/app/_layout");
+  await show(<Layout />);
+  const end = holdCall();
+  // The check of the session is not an answer yet.
+  Object.assign(auth, { data: null, isPending: true });
+  await show(<Layout />);
+  expect(end).not.toHaveBeenCalled();
+  auth.isPending = false;
+  await show(<Layout />);
+  expect(end).toHaveBeenCalledExactlyOnceWith("signed out");
 });

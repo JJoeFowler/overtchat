@@ -11,6 +11,7 @@ raw.pragma("foreign_keys = ON");
 fixture.db = drizzle(raw);
 migrate(fixture.db as ReturnType<typeof drizzle>, { migrationsFolder: path.resolve("drizzle") });
 const sessions = await import("./voiceSessions");
+const events = await import("@/lib/voice/events");
 const { deleteChat } = await import("./chats");
 const { commitChatTurn, completeChatStream } = await import("./chatTurns");
 const cancellation = await import("@/lib/streams/cancel-registry");
@@ -20,6 +21,25 @@ beforeEach(() => {
     INSERT INTO user (id,name,email,role) VALUES ('owner','Owner','owner@example.test','admin'), ('other','Other','other@example.test','user');
     INSERT INTO chats (id,user_id,title,kind) VALUES ('chat','owner','Existing','text'), ('legacy','owner','Voice','voice');`);
   raw.prepare("INSERT INTO session (id,token,user_id,expires_at,updated_at) VALUES ('login','token','owner',?,?)").run(Date.now() + 60000, Date.now());
+});
+describe("a call that lost its connection", () => {
+  it("replaces its own lease, but nobody else's", () => {
+    const lost = sessions.claimVoiceSession("chat", "owner", "login")!;
+    expect(sessions.claimVoiceSession("chat", "owner", "login")).toBeNull();
+    sessions.releaseLostVoiceSession(lost, "chat", "other", "other-login");
+    expect(sessions.claimVoiceSession("chat", "owner", "login")).toBeNull();
+    sessions.releaseLostVoiceSession(lost, "chat", "owner", "login");
+    expect(sessions.claimVoiceSession("chat", "owner", "login")).not.toBeNull();
+  });
+  it("also clears a lease whose answer never arrived, but not a call that is in use", () => {
+    const unused = sessions.claimVoiceSession("chat", "owner", "login")!;
+    const hangUp = events.subscribeVoiceEvents(unused, () => {});
+    sessions.releaseLostVoiceSession("long gone", "chat", "owner", "login");
+    expect(sessions.claimVoiceSession("chat", "owner", "login")).toBeNull();
+    hangUp();
+    sessions.releaseLostVoiceSession("long gone", "chat", "owner", "login");
+    expect(sessions.claimVoiceSession("chat", "owner", "login")).not.toBeNull();
+  });
 });
 describe("voice session leases", () => {
   it("does not cancel a new text turn when an expired voice connection ends", () => {

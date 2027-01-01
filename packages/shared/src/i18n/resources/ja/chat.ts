@@ -515,8 +515,12 @@ export const chat: Translation["chat"] = {
     tpsValue: "{{value}} tok/s",
   },
   voice: {
+    silentMicrophone:
+      "マイクからまだ音声が届いていません。話しかけている場合は、マイクがオンになっていて使用が許可され、正しいマイクが選ばれているか確認してください。",
     status: {
       connecting: "接続中",
+      reconnecting: "再接続中…",
+      disconnected: "接続がありません",
       userSpeaking: "聞き取り中",
       thinking: "思考中",
       assistantSpeaking: "発話中",
@@ -533,6 +537,8 @@ export const chat: Translation["chat"] = {
     historyConnectFailed: "音声履歴に接続できませんでした。",
     connectionEnded: "音声の接続が終了しました。音声を終了して再接続してください。",
     notConfirmedSent: "送信を確認できませんでした。再送信する前に会話内容を確認してください。",
+    reconnectingHint: "接続が回復すると、通話は自動的に再開します",
+    disconnectedHint: "「再試行」をタップするか、通話を終了してください",
     endAndRetry: "セッションを終了して再試行",
     subtitleMuted: "{{model}} · マイクをミュート中",
     subtitleActive: "{{model}} · リアルタイム音声",
@@ -817,9 +823,13 @@ export const chat: Translation["chat"] = {
       requiresUpdateSentence: "リアルタイム音声を使用するにはモバイルアプリのアップデートが必要です。",
       endBeforePlayback: "メッセージを再生する前にリアルタイム音声を終了してください。",
       keepOpen: "リアルタイム音声を使用するにはOvertChatを開いたままにしてください。",
+      callNotification: "音声会話中",
+      callNotificationEnd: "終了",
       allowMicrophone: "リアルタイム音声を開始するには設定でマイクへのアクセスを許可してください。",
       audioInterrupted: "音声が中断されたため音声会話を終了しました。準備ができたらもう一度音声を開始してください。",
       initAudioFailed: "音声を初期化できませんでした。",
+      microphonePaused:
+        "別のアプリが音声またはマイクを使用しています。終了すると音声通話を再開します。",
       microphoneInUse: "マイクが使用中です。他の音声が終了してからもう一度お試しください。",
       ending: "終了中",
       endingError: "音声を終了できませんでした。接続を確認してもう一度「終了」をタップしてください。",

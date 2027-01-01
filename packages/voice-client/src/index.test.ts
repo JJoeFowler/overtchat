@@ -158,11 +158,87 @@ describe("text interrupts voice", () => {
     vi.unstubAllGlobals();
   });
 
+  it("closes the microphone even when the connection fails to close", async () => {
+    const closeAudio = vi.fn(async () => {});
+    const voice = new OvertChatVoiceClient(
+      { token: "t", sessionId: "s", chatId: "c", endpoint: "/api/voice/realtime", voice: "v" } as never,
+      { onStatus: vi.fn(), onInputLevel: vi.fn(), onOutputLevel: vi.fn(), onError: vi.fn() },
+      { audio: { start: async () => {}, close: closeAudio, clear: () => {}, play: () => {}, setMuted: () => {} },
+        websocketUrl: path => path, fetch: async () => new Response() },
+    );
+    Object.assign(voice, { session: { close: () => { throw new Error("cleanup failed"); } } });
+    await voice.close();
+    expect(closeAudio).toHaveBeenCalledOnce();
+  });
   it("does not send pending text after End", async () => {
     const { voice, send } = connected();
     const submitted = voice.sendMessage("Do not send after closing");
     await voice.close();
     await expect(submitted).rejects.toThrow("ended");
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("silent microphone", () => {
+  type Internals = {
+    watchForSilence(): void;
+    onFirstSound(): void;
+    setMuted(muted: boolean): void;
+    session: unknown;
+    close(): Promise<void>;
+  };
+  const open = () => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    const voice = client() as unknown as Internals;
+    voice.session = { close: vi.fn(), sendAudio: vi.fn() };
+    return voice;
+  };
+  const warning = expect.stringContaining("Nothing has been heard from your microphone yet");
+
+  it("waits while another app has the sound", () => {
+    const voice = open() as Internals & { platform: { audio: { isPaused?: () => boolean } } };
+    let paused = true;
+    voice.platform.audio.isPaused = () => paused;
+    voice.watchForSilence();
+    vi.advanceTimersByTime(20_000);
+    expect(callbacks.onWarning).not.toHaveBeenCalled();
+    paused = false;
+    vi.advanceTimersByTime(8_000);
+    expect(callbacks.onWarning).toHaveBeenLastCalledWith(warning);
+    vi.useRealTimers();
+  });
+
+  it("says so after eight seconds of nothing, and takes it back at the first sound", () => {
+    const voice = open();
+    voice.watchForSilence();
+    vi.advanceTimersByTime(7_999);
+    expect(callbacks.onWarning).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(callbacks.onWarning).toHaveBeenLastCalledWith(warning);
+    voice.onFirstSound();
+    expect(callbacks.onWarning).toHaveBeenLastCalledWith(null);
+    vi.useRealTimers();
+  });
+
+  it("does not take a muted, closed or once working microphone for a silent one", async () => {
+    const muted = open();
+    muted.watchForSilence();
+    muted.setMuted(true);
+    vi.advanceTimersByTime(60_000);
+    expect(callbacks.onWarning).not.toHaveBeenCalled();
+    muted.setMuted(false);
+    vi.advanceTimersByTime(8_000);
+    expect(callbacks.onWarning).toHaveBeenCalledWith(warning);
+
+    const working = open();
+    working.onFirstSound();
+    working.watchForSilence();
+    const closed = client() as unknown as Internals;
+    closed.watchForSilence();
+    await closed.close();
+    vi.advanceTimersByTime(60_000);
+    expect(callbacks.onWarning).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 });
