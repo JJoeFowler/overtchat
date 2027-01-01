@@ -13,6 +13,7 @@ import { AgentSessionStream } from "@/lib/agents/stream";
 import { snapshot } from "@/lib/agents/test-fixtures";
 import { useAgentTurnReview } from "@/lib/agents/turnReview";
 import { sessionResponseGuard } from "@/lib/auth/sessionResponseGuard";
+import { useAttachments } from "@/lib/chat/useAttachments";
 import { useChatGeneration } from "@/lib/chat/useChatGeneration";
 import { useSharedContent } from "@/lib/chat/useSharedContent";
 import { clearCachedImages } from "@/lib/imageCache";
@@ -273,6 +274,26 @@ describe("chats", () => {
     await tick();
     expect(log()).toEqual([]);
   });
+});
+
+it("notes the type of a file that could not be uploaded, and keeps the others", async () => {
+  let files!: ReturnType<typeof useAttachments>;
+  await run(() => {
+    files = useAttachments();
+  });
+  request
+    .mockRejectedValueOnce(failure)
+    .mockResolvedValueOnce({ url: "/b", mediaType: "text/plain", filename: "b.txt" });
+  await act(() =>
+    files.addFiles([
+      { uri: "file:///private.pdf", name: "private.pdf", type: "application/pdf" },
+      { uri: "file:///b.txt", name: "b.txt", type: "text/plain" },
+    ]),
+  );
+  expectKind("uploads", "could not upload a file", failure, { type: "application/pdf" });
+  expect(JSON.stringify(log())).not.toContain("private.pdf");
+  expect(files.attachments.map((file) => file.filename)).toEqual(["b.txt"]);
+  expect(files.error).toBe(failure.message);
 });
 
 describe("a share", () => {

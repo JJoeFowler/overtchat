@@ -22,6 +22,18 @@ const TOOLS = [
   { key: "files" as ToolKey, labelKey: "chat.mobile.addToChat.files" as const, icon: "document-outline" as const },
 ];
 
+/**
+ * The sheet behind the message box's plus button: attach a picture or a file,
+ * make a picture, and switch on web search, cards or MCP servers for this chat.
+ *
+ * Attachments, web search, cards and MCP servers that can't be used now are
+ * grey and say why. Two rows can be missing instead: making a picture where the
+ * server or the model can't, and MCP servers where there are none to choose
+ * from. For attachments the reason is `filesUnavailableReason`, which stands
+ * once below the three tiles, as it applies to all of them.
+ *
+ * The sheet only reports what was tapped. The screen does the rest.
+ */
 export const AddToChatSheet = forwardRef<
   AddToChatSheetRef,
   {
@@ -42,6 +54,8 @@ export const AddToChatSheet = forwardRef<
     mcpUnavailableReason?: string;
     onOpenMcpServers?: () => void;
     onPickTool?: (tool: ToolKey) => void;
+    /** Why nothing can be attached now, when it cannot. */
+    filesUnavailableReason?: string;
   }
 >(function AddToChatSheet(
   {
@@ -59,6 +73,7 @@ export const AddToChatSheet = forwardRef<
     mcpUnavailableReason,
     onOpenMcpServers,
     onPickTool,
+    filesUnavailableReason,
   },
   ref,
 ) {
@@ -105,13 +120,16 @@ export const AddToChatSheet = forwardRef<
           {TOOLS.map((tool) => (
             <Pressable
               key={tool.key}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: Boolean(filesUnavailableReason) }}
+              disabled={Boolean(filesUnavailableReason)}
               onPress={() => onPickTool?.(tool.key)}
               style={({ pressed }) => [
                 styles.tile,
                 {
                   backgroundColor: colors.muted,
                   borderRadius: radii.lg,
-                  opacity: pressed ? 0.85 : 1,
+                  opacity: filesUnavailableReason ? 0.5 : pressed ? 0.85 : 1,
                 },
               ]}
             >
@@ -134,6 +152,16 @@ export const AddToChatSheet = forwardRef<
             </Pressable>
           ))}
         </View>
+        {filesUnavailableReason ? (
+          <Text
+            style={[
+              styles.unavailableLabel,
+              { color: colors.mutedForeground, fontFamily: fonts.sansRegular },
+            ]}
+          >
+            {filesUnavailableReason}
+          </Text>
+        ) : null}
 
         <View
           style={[

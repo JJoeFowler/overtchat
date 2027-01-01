@@ -61,7 +61,7 @@ export const chat: Translation["chat"] = {
     fallbackFile: "fichier",
     dropFilesTitle: "Déposez des fichiers pour les joindre",
     dropFilesDescription:
-      "Images, PDF, documents, feuilles de calcul et fichiers texte",
+      "Images, PDF, documents, feuilles de calcul, fichiers texte et archives ZIP",
     unavailable: {
       searchDisabled:
         "La recherche web est désactivée dans Paramètres → Outils",
@@ -77,6 +77,7 @@ export const chat: Translation["chat"] = {
       connectorModel: "{{connector}} n’est pas disponible pour ce modèle",
       mcpModel: "Les serveurs MCP ne sont pas disponibles pour ce modèle",
       mcpVoice: "Arrêtez la voix pour changer les serveurs MCP.",
+      filesVoice: "Arrêtez la voix pour ajouter des photos ou des fichiers.",
       connectorAlwaysAvailable: "Toujours disponible",
       connectorOnForChat: "Activé pour ce chat",
       configureModelBeforeVoice:
@@ -364,6 +365,14 @@ export const chat: Translation["chat"] = {
     thisFile: "Ce fichier",
     unsupportedAttachment:
       "{{label}} n’est pas un type de pièce jointe pris en charge.",
+    archiveNeedsUpdate:
+      "Votre serveur OvertChat est trop ancien pour ouvrir les archives ZIP. Mettez-le à jour ou ajoutez les fichiers un par un.",
+    archiveSkipped_one:
+      "{{count}} fichier de l’archive ZIP n’a pas été ajouté. Jusqu’à {{limit}} fichiers lisibles sont pris.",
+    archiveSkipped_many:
+      "{{count}} fichiers de l’archive ZIP n’ont pas été ajoutés. Jusqu’à {{limit}} fichiers lisibles sont pris.",
+    archiveSkipped_other:
+      "{{count}} fichiers de l’archive ZIP n’ont pas été ajoutés. Jusqu’à {{limit}} fichiers lisibles sont pris.",
     sizeBytes: "{{size}} o",
     sizeKb: "{{size}} Ko",
     sizeMb: "{{size}} Mo",

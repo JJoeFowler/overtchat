@@ -57,7 +57,8 @@ export const chat: Translation["chat"] = {
     fallbackImage: "画像",
     fallbackFile: "ファイル",
     dropFilesTitle: "ファイルをドロップして添付",
-    dropFilesDescription: "画像、PDF、ドキュメント、スプレッドシート、テキストファイル",
+    dropFilesDescription:
+      "画像、PDF、ドキュメント、スプレッドシート、テキストファイル、ZIPアーカイブ",
     unavailable: {
       searchDisabled: "Web検索は「設定 → ツール」で無効になっています",
       searchModel: "このモデルではWeb検索を利用できません",
@@ -68,6 +69,7 @@ export const chat: Translation["chat"] = {
       connectorModel: "{{connector}} はこのモデルでは利用できません",
       mcpModel: "MCPサーバーはこのモデルでは利用できません",
       mcpVoice: "MCPサーバーを切り替えるには音声会話を終了してください。",
+      filesVoice: "写真やファイルを追加するには音声会話を終了してください。",
       connectorAlwaysAvailable: "常に利用可能",
       connectorOnForChat: "このチャットで有効",
       configureModelBeforeVoice: "音声会話を開始する前にモデルを設定してください。",
@@ -330,6 +332,10 @@ export const chat: Translation["chat"] = {
     pages_other: "{{count}} ページ",
     thisFile: "このファイル",
     unsupportedAttachment: "{{label}} はサポートされていない添付ファイルの形式です。",
+    archiveNeedsUpdate:
+      "OvertChatサーバーが古いため、ZIPアーカイブを開けません。サーバーを更新するか、ファイルを1つずつ追加してください。",
+    archiveSkipped_other:
+      "ZIPアーカイブ内の {{count}} 件のファイルは追加されませんでした。読み取れるファイルを {{limit}} 件まで追加できます。",
     sizeBytes: "{{size}} B",
     sizeKb: "{{size}} KB",
     sizeMb: "{{size}} MB",

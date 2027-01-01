@@ -17,6 +17,9 @@ vi.mock("@/lib/db/uploads", () => ({
 }));
 
 import { POST } from "./route";
+import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
+
+const notes = collectNotes();
 
 /** Posts a text file whose multipart filename is exactly `sentName`. */
 async function storedName(sentName: string, client?: string): Promise<string> {
@@ -36,6 +39,31 @@ async function storedName(sentName: string, client?: string): Promise<string> {
   );
   return filename;
 }
+
+it("logs a refused upload without the file's name", async () => {
+  mocks.getSession.mockResolvedValue({ user: { id: "user-id" } });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const form = new FormData();
+  form.append("file", new File(["photo"], "private.heic", { type: "image/heic" }));
+  const response = await POST(
+    new Request("http://localhost/api/uploads", {
+      method: "POST",
+      body: form,
+      headers: { "X-OvertChat-Client": "mobile/1.33.0" },
+    }),
+  );
+  expect(response.status).toBe(415);
+  expect(warn).toHaveBeenCalledWith("[uploads] refused", {
+    status: 415,
+    mediaType: "image/heic",
+    size: 5,
+    client: "mobile/1.33.0",
+  });
+  warn.mockRestore();
+  expectNote(notes, "uploads", "a file was refused", {
+    status: 415, mediaType: "image/heic", client: "mobile/1.33.0",
+  });
+});
 
 describe("upload filename", () => {
   beforeEach(() => {

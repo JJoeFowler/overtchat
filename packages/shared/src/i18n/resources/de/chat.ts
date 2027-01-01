@@ -58,7 +58,8 @@ export const chat = {
     fallbackImage: "Bild",
     fallbackFile: "Datei",
     dropFilesTitle: "Dateien zum Anhängen ablegen",
-    dropFilesDescription: "Bilder, PDFs, Dokumente, Tabellen und Textdateien",
+    dropFilesDescription:
+      "Bilder, PDFs, Dokumente, Tabellen, Textdateien und ZIP-Archive",
     unavailable: {
       searchDisabled: "Die Websuche ist unter Einstellungen → Werkzeuge deaktiviert",
       searchModel: "Die Websuche ist für dieses Modell nicht verfügbar",
@@ -71,6 +72,7 @@ export const chat = {
       connectorModel: "{{connector}} ist für dieses Modell nicht verfügbar",
       mcpModel: "MCP-Server sind für dieses Modell nicht verfügbar",
       mcpVoice: "Beende die Sprachunterhaltung, um MCP-Server umzuschalten.",
+      filesVoice: "Beende die Sprachunterhaltung, um Fotos oder Dateien hinzuzufügen.",
       connectorAlwaysAvailable: "Immer verfügbar",
       connectorOnForChat: "Für diesen Chat aktiviert",
       configureModelBeforeVoice:
@@ -350,6 +352,12 @@ export const chat = {
     pages_other: "{{count}} Seiten",
     thisFile: "Diese Datei",
     unsupportedAttachment: "{{label}} ist kein unterstützter Anhangstyp.",
+    archiveNeedsUpdate:
+      "Dein OvertChat-Server ist zu alt, um ZIP-Archive zu öffnen. Aktualisiere ihn oder füge die Dateien einzeln hinzu.",
+    archiveSkipped_one:
+      "{{count}} Datei im ZIP-Archiv wurde nicht hinzugefügt. Es werden bis zu {{limit}} lesbare Dateien übernommen.",
+    archiveSkipped_other:
+      "{{count}} Dateien im ZIP-Archiv wurden nicht hinzugefügt. Es werden bis zu {{limit}} lesbare Dateien übernommen.",
     sizeBytes: "{{size}} B",
     sizeKb: "{{size}} KB",
     sizeMb: "{{size}} MB",
