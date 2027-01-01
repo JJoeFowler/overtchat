@@ -786,18 +786,14 @@ function AgentSpeakButton({
   if (!spokenText) return null;
   const active = speech.activeId === id;
   const loading = active && speech.status === "loading";
-  const tooLong = spokenText.length > 5_000;
   const label = active
     ? loading
       ? t("agents.messages.cancelLoadingSpeech")
       : t("agents.messages.stopReading")
-    : tooLong
-      ? t("agents.messages.readAloudLimit")
-      : t("agents.messages.readAloud");
+    : t("agents.messages.readAloud");
   return (
     <MessageActionButton
       label={label}
-      disabled={!active && tooLong}
       onClick={() => void speech.play(id, spokenText)}
       icon={loading ? (
         <Loader2 className={cn("size-3.5", motionClasses.spinner)} />

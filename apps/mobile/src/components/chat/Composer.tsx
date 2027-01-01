@@ -22,6 +22,7 @@ import { dictationErrorMessage } from "@/lib/chat/message";
 import { useTheme } from "@/lib/theme";
 import { toastError } from "@/lib/toast";
 import { useDictation } from "@/lib/useDictation";
+import { LiveDictation } from "./LiveDictation";
 import { MessageQueue, type MessageQueueProps } from "./MessageQueue";
 import { AttachmentChip } from "./AttachmentChip";
 import {
@@ -92,6 +93,52 @@ async function whileBusy<T>(setBusy: (busy: boolean) => void, task: () => Promis
   }
 }
 
+/**
+ * The box in which a chat's messages are written, with everything around it:
+ * the queue of waiting messages, errors, commands, attachments, the slider for
+ * thinking, and the row of buttons.
+ *
+ * **What it keeps itself:** the text, the recording, whether a message is on
+ * its way, and whether the slider is open. The text lives here so that typing
+ * redraws only this box and not the whole chat. Everything else belongs to the
+ * screen, which also decides what sending means.
+ *
+ * **Writing.** While the text is only a slash and a word, a list of commands is
+ * shown. A command typed in full runs when it is sent. One that can't run now
+ * stays in the box, and the list says why. In a call there are no commands, as
+ * everything typed is said to the model.
+ *
+ * **Dictating.** What was heard is added to the text that is already there, so
+ * a person can record, type and record again. For the same reason the
+ * microphone stays beside a written text, and it is locked only while a
+ * recording is turned into text. During a reply the stop button takes its
+ * place, except when a recording is still running or being turned into text,
+ * since a recording must be possible to end. In a call it isn't there, since
+ * the call is listening already. While recording, `LiveDictation` shows what
+ * was understood so far, and nothing can be sent, or the message would go off
+ * without its last words.
+ *
+ * **Thinking.** A button next to the model's name shows the level and opens the
+ * slider. It is there only when the model offers more than one level and the
+ * level is known, since "default" has no place on the slider.
+ *
+ * **The last button** starts a call when there is nothing to send, where the
+ * server and the chat allow calls, and is the send button otherwise. During a
+ * reply it puts the message into the queue, and is hidden while there is
+ * nothing to put there.
+ *
+ * @param initialText - Read once, when the box is first drawn.
+ * @param sendDisabled - Whether sending is locked while typing stays possible,
+ *   for example until the server has answered.
+ * @param onSubmit - Sends the text and the attachments. The box is emptied
+ *   unless it gives false, and only if the text is still the one that was sent.
+ * @param onBeforeDictate - Stops reading aloud, which the microphone would
+ *   hear.
+ * @param effortLevels - The levels the model offers, from the least thinking to
+ *   the most.
+ * @param effort - The level chosen now.
+ * @param onEffortChange - Saves a new level. Without it, there is no slider.
+ */
 function ComposerView({
   chatQueue,
   initialText,
@@ -296,6 +343,7 @@ function ComposerView({
     !submitting &&
     !textInputDisabled &&
     !sendDisabled &&
+    dictation.status === "idle" &&
     configured;
   const showVoiceButton =
     !voiceActive &&
@@ -338,6 +386,7 @@ function ComposerView({
           },
         ]}
       >
+        <LiveDictation text={dictation.liveText} />
         {showAttachmentsRow && (
           <View style={styles.attachRow}>
             {attachments.map((att, i) => (
@@ -574,7 +623,7 @@ function ComposerView({
 
           <View style={styles.controlsSpacer} />
 
-          {!voiceActive && !streaming && !canSend ? (
+          {!voiceActive && (!streaming || dictation.status !== "idle") ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={

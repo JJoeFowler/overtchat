@@ -35,6 +35,7 @@ import { agentImageSource } from "@/lib/agents/model";
 import type { AgentDraft, DraftImage } from "@/lib/agents/drafts";
 import { dictationErrorMessage } from "@/lib/chat/message";
 import { useDictation } from "@/lib/useDictation";
+import { LiveDictation } from "@/components/chat/LiveDictation";
 import { useTheme } from "@/lib/theme";
 import { noteErrorKind } from "@/lib/noteFailures";
 import { AgentAttachSheet } from "./AgentAttachSheet";
@@ -506,6 +507,7 @@ export function AgentComposer({
             ))}
           </ScrollView>
         )}
+        <LiveDictation text={dictation.liveText} />
         <TextInputWrapper
           style={styles.inputWrapper}
           onPaste={(payload) => {
