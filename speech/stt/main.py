@@ -6,10 +6,12 @@ import asyncio
 import logging
 import os
 import subprocess
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 # Limit numeric-library pools before importing ONNX Runtime or NumPy.
@@ -115,7 +117,54 @@ def _provider_report(model: Any) -> dict[str, list[str]]:
     return report
 
 
+def _free_memory_after_each_run(encoder: ort.InferenceSession) -> None:
+    """Give the encoder's unused GPU memory back after every run.
+
+    ONNX Runtime keeps the most memory that it ever needed. The encoder needs
+    more for longer audio, so one long recording would hold gigabytes for good.
+
+    The option for this belongs to a single run, and onnx-asr offers no way to
+    pass one. So the session's own `run` is replaced by one that always adds it.
+    This changes only this one session. It must be called once, after loading
+    and before the first request.
+
+    It also switches off the session's fallback. After a GPU error, ONNX Runtime
+    would otherwise move the encoder to the CPU, and this option would make
+    every later request fail there.
+
+    Args:
+        encoder: The session of the model's encoder. It must run on the GPU,
+            since the option names the GPU's memory and fails without it.
+    """
+    options = ort.RunOptions()
+    options.add_run_config_entry(
+        "memory.enable_memory_arena_shrinkage", f"gpu:{GPU_DEVICE_ID}"
+    )
+
+    # After a GPU error, ONNX Runtime would move the encoder to the CPU, where
+    # this option makes every later request fail.
+    encoder.disable_fallback()
+
+    # onnx-asr has no setting for run options.
+    encoder.run = partial(encoder.run, run_options=options)
+
+
 def _load_model() -> Any:
+    """Load the speech model and make sure that it runs where it should.
+
+    ONNX Runtime falls back to the CPU without an error when it can't use the
+    GPU. Speech would then still be recognized, only more slowly, and nobody
+    would know why. So with a GPU, every session of the model is asked which
+    provider it uses first, and anything but CUDA stops the server. After that,
+    the encoder is made to return its unused memory. The other sessions keep
+    theirs.
+
+    Returns:
+        The onnx-asr model, ready for `recognize`.
+
+    Raises:
+        RuntimeError: If CUDA is missing, or if a session doesn't run on it.
+    """
     providers = _providers()
     log.info(
         "loading %s precision=%s providers=%s",
@@ -139,32 +188,62 @@ def _load_model() -> Any:
         )
     ):
         raise RuntimeError(f"model did not bind every ONNX session to CUDA: {report}")
+
+    if USE_GPU:
+        _free_memory_after_each_run(model.asr._encoder)
+
     return model
 
 
 def _decode_audio(blob: bytes) -> np.ndarray:
+    """Turn a recording of any common format into the samples the model needs.
+
+    The recording is written to a temporary file, which ffmpeg reads by its
+    name and which is deleted afterwards, also after an error. ffmpeg mixes it
+    to one channel at `SAMPLE_RATE` and writes plain 32-bit numbers to its
+    output, which are taken as they are. It runs without a shell and without an
+    input, so it can't wait for a key, and is ended after
+    `FFMPEG_TIMEOUT_SECONDS`.
+
+    This blocks, so it belongs in a thread.
+
+    Args:
+        blob: The uploaded file.
+
+    Returns:
+        The samples from -1 to 1. The array can't be written to, since it shares
+        the memory of ffmpeg's output.
+
+    Raises:
+        ValueError: If ffmpeg takes too long, can't read the recording, or finds
+            no sound in it. The caller answers with status 400 and this text.
+    """
     try:
-        process = subprocess.run(
-            [
-                "ffmpeg",
-                "-nostdin",
-                "-loglevel",
-                "error",
-                "-i",
-                "pipe:0",
-                "-f",
-                "f32le",
-                "-ac",
-                "1",
-                "-ar",
-                str(SAMPLE_RATE),
-                "pipe:1",
-            ],
-            input=blob,
-            capture_output=True,
-            check=False,
-            timeout=FFMPEG_TIMEOUT_SECONDS,
-        )
+        # A phone puts the index of a recording at its end, and ffmpeg can't go back
+        # in a pipe to the sound before it. So it has to be a file.
+        with tempfile.NamedTemporaryFile(prefix="stt-") as source:
+            source.write(blob)
+            source.flush()
+            process = subprocess.run(
+                [
+                    "ffmpeg",
+                    "-nostdin",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    source.name,
+                    "-f",
+                    "f32le",
+                    "-ac",
+                    "1",
+                    "-ar",
+                    str(SAMPLE_RATE),
+                    "pipe:1",
+                ],
+                capture_output=True,
+                check=False,
+                timeout=FFMPEG_TIMEOUT_SECONDS,
+            )
     except subprocess.TimeoutExpired as exc:
         raise ValueError("audio decode timed out") from exc
     if process.returncode != 0:

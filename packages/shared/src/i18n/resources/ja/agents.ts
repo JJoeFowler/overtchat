@@ -472,7 +472,6 @@ export const agents: Translation["agents"] = {
     implementPlan: "プランを実装",
     cancelLoadingSpeech: "音声の読み込みをキャンセル",
     stopReading: "読み上げを停止",
-    readAloudLimit: "読み上げは最大5,000文字まで対応しています",
     readAloud: "読み上げ",
     copyResponse: "応答をコピー",
     copiedResponse: "応答をコピーしました",

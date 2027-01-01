@@ -60,6 +60,7 @@ vi.mock("@/lib/useDictation", () => ({
   useDictation: () => ({
     status: mocks.dictationStatus,
     error: null,
+    liveText: mocks.dictationStatus === "recording" ? "words so far" : "",
     start: vi.fn(),
     stop: vi.fn(),
     clearError: vi.fn(),
@@ -268,6 +269,22 @@ it("places the AudioLines voice action in the send slot when empty and swaps to 
   expect(
     container.querySelector('button[aria-label="Send message"]'),
   ).not.toBeNull();
+});
+
+it("keeps the record button beside Send, so more can be said after what is there", async () => {
+  const props = { ...baseComposerProps(), initialText: "What I pasted" };
+  const button = (label: string) =>
+    container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  await act(async () => root.render(<Composer {...props} />));
+  expect(button("Start dictation")?.disabled).toBe(false);
+  expect(button("Send message")?.disabled).toBe(false);
+  expect(container.textContent).not.toContain("words so far");
+
+  mocks.dictationStatus = "recording";
+  await act(async () => root.render(<Composer {...props} streaming />));
+  expect(button("Stop dictation")).not.toBeNull();
+  expect(container.textContent).toContain("words so far");
+  expect(button("Send message") ?? button("Queue message")).toBeNull();
 });
 
 it("explains why voice is unavailable when the dimmed voice button is tapped", async () => {

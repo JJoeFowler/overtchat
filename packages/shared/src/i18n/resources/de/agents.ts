@@ -524,7 +524,6 @@ export const agents = {
     implementPlan: "Plan umsetzen",
     cancelLoadingSpeech: "Laden der Sprachausgabe abbrechen",
     stopReading: "Vorlesen stoppen",
-    readAloudLimit: "Vorlesen unterstützt bis zu 5.000 Zeichen",
     readAloud: "Vorlesen",
     copyResponse: "Antwort kopieren",
     copiedResponse: "Antwort kopiert",

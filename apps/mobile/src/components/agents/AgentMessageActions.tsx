@@ -96,7 +96,6 @@ export function AgentSpeakButton({
   if (!spokenText) return null;
   const active = speech.activeId === id;
   const loading = active && speech.status === "loading";
-  const tooLong = spokenText.length > 5_000;
   return (
     <AgentIconButton
       label={
@@ -104,13 +103,10 @@ export function AgentSpeakButton({
           ? loading
             ? t("agents.messages.cancelLoadingSpeech")
             : t("agents.messages.stopReading")
-          : tooLong
-            ? t("agents.messages.readAloudLimit")
-            : t("agents.messages.readAloud")
+          : t("agents.messages.readAloud")
       }
       icon={active ? "stop-outline" : "volume-medium-outline"}
       loading={loading}
-      disabled={!active && tooLong}
       onPress={() => void speech.play(id, spokenText)}
     />
   );

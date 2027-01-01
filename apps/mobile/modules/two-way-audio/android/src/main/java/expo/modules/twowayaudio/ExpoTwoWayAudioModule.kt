@@ -56,6 +56,14 @@ class ExpoTwoWayAudioModule : Module() {
         private const val CALL_TASK = "OvertChatVoiceCall"
 
         /**
+         * The longest that reading aloud keeps the phone awake after its last
+         * piece of sound began. Longer than any piece takes to read. If
+         * JavaScript ends without saying so, the phone sleeps again after this
+         * time.
+         */
+        private const val READING_LIMIT_MS = 10 * 60_000L
+
+        /**
          * How long the sound stays open after Android ended a call. Longer than
          * the signal that tells the person that the call is over.
          */
@@ -71,6 +79,8 @@ class ExpoTwoWayAudioModule : Module() {
      */
     private var callTaskId: Int? = null
 
+    /** Held while a message is read aloud, for the moments between two pieces of sound. */
+    private var readingLock: PowerManager.WakeLock? = null
 
     override fun definition() = ModuleDefinition {
         Name("ExpoTwoWayAudio")
@@ -92,6 +102,7 @@ class ExpoTwoWayAudioModule : Module() {
         OnDestroy {
             // Any call ends with it, and JavaScript is no longer there to say so.
             NativeNotes.keep("JavaScript was taken down", "engineOpen" to (audioEngine != null))
+            keepAwakeForReading(false)
             stopCallService()
             audioEngine?.tearDown()
             audioEngine = null
@@ -143,6 +154,9 @@ class ExpoTwoWayAudioModule : Module() {
              startCallService(title, endLabel)
          }
 
+         Function("keepAwakeForReading") { on: Boolean ->
+             keepAwakeForReading(on)
+         }
 
          Function("isCallServiceRunning") {
              VoiceCallService.isRunning
@@ -472,5 +486,33 @@ class ExpoTwoWayAudioModule : Module() {
                 ))
             }
         }
+    }
+
+    /**
+     * Keeps the phone awake while a message is read aloud, or lets it sleep
+     * again.
+     *
+     * A player keeps the phone awake only while it plays. In the moment between
+     * two pieces, a phone with its screen off falls asleep, and the next piece
+     * never starts. Call it again for each piece: the time limit then starts
+     * anew. The lock doesn't count how often it was taken, so one call with
+     * false ends it.
+     *
+     * @param on false when the reading is over, for whatever reason.
+     */
+    private fun keepAwakeForReading(on: Boolean) {
+        if (!on) {
+            readingLock?.let { if (it.isHeld) it.release() }
+            readingLock = null
+            return
+        }
+        val lock = readingLock ?: run {
+            val power = appContext.reactContext?.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OvertChat:Reading").apply {
+                setReferenceCounted(false)
+            }
+        }
+        lock.acquire(READING_LIMIT_MS)
+        readingLock = lock
     }
 }

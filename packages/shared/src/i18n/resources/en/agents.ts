@@ -509,7 +509,6 @@ export const agents = {
     implementPlan: "Implement plan",
     cancelLoadingSpeech: "Cancel loading speech",
     stopReading: "Stop reading",
-    readAloudLimit: "Read aloud supports up to 5,000 characters",
     readAloud: "Read aloud",
     copyResponse: "Copy response",
     copiedResponse: "Copied response",

@@ -474,7 +474,6 @@ export const agents: Translation["agents"] = {
     implementPlan: "执行计划",
     cancelLoadingSpeech: "取消加载语音",
     stopReading: "停止朗读",
-    readAloudLimit: "朗读最多支持 5,000 个字符",
     readAloud: "朗读",
     copyResponse: "复制回复",
     copiedResponse: "已复制回复",

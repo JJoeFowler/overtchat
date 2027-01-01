@@ -565,8 +565,6 @@ export const agents: Translation["agents"] = {
     implementPlan: "Mettre en œuvre le plan",
     cancelLoadingSpeech: "Annuler le chargement de la parole",
     stopReading: "Arrêter la lecture",
-    readAloudLimit:
-      "La lecture à voix haute prend en charge jusqu’à 5 000 caractères",
     readAloud: "Lire à voix haute",
     copyResponse: "Copier la réponse",
     copiedResponse: "Réponse copiée",
