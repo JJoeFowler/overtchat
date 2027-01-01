@@ -23,6 +23,21 @@ export const personalization = {
       title: "More about you",
       description: "Interests, values, or preferences to keep in mind.",
     },
+    minimumReplyWords: {
+      title: "Minimum reply length",
+      description:
+        "About how many words a reply should have at least when there is enough to say. Spoken replies too. Set 0 to let the model decide.",
+    },
+    imageMaxSide: {
+      title: "Photo size limit",
+      description:
+        "Longest side, in pixels, of the copy of a photo that the model gets. Bigger photos are shrunk to it, which costs less, and your original is kept. It applies to photos you add from now on.",
+    },
+    sendFullImages: {
+      title: "Send photos in full size",
+      description:
+        "For tiny details. A phone photo can then cost several times as much.",
+    },
     optionalPlaceholder: "Optional",
     savedToast: "Personalization saved",
     saveError: "Failed to save personalization.",

@@ -6,6 +6,8 @@ import { personalizationContextUsage } from "@/lib/personalization/prompt";
 import {
   MEMORY_ENTRY_LIMIT,
   PERSONALIZATION_CONTEXT_BYTE_LIMIT,
+  DEFAULT_IMAGE_MAX_SIDE,
+  DEFAULT_MINIMUM_REPLY_WORDS,
   type Memory,
   type MemoryInput,
   type Personalization,
@@ -13,11 +15,18 @@ import {
   type PersonalizationSnapshot,
 } from "@/lib/personalization/schema";
 
+/**
+ * What holds for somebody who has never saved these settings. The same defaults
+ * stand in the database for those who saved them before a setting existed.
+ */
 const DEFAULT_PERSONALIZATION: Personalization = {
   enabled: true,
   preferredName: null,
   occupation: null,
   about: null,
+  minimumReplyWords: DEFAULT_MINIMUM_REPLY_WORDS,
+  imageMaxSide: DEFAULT_IMAGE_MAX_SIDE,
+  sendFullImages: false,
 };
 
 export class MemoryCapacityError extends Error {
@@ -27,6 +36,13 @@ export class MemoryCapacityError extends Error {
   }
 }
 
+/**
+ * Reads a person's settings: the profile, how long replies should be, how large
+ * photos are sent, and how much the memory may hold.
+ *
+ * @param userId - The person.
+ * @returns The settings, or the defaults when nothing was ever saved.
+ */
 export async function getPersonalization(
   userId: string,
 ): Promise<Personalization> {
@@ -36,6 +52,9 @@ export async function getPersonalization(
       preferredName: userPersonalization.preferredName,
       occupation: userPersonalization.occupation,
       about: userPersonalization.about,
+      minimumReplyWords: userPersonalization.minimumReplyWords,
+      imageMaxSide: userPersonalization.imageMaxSide,
+      sendFullImages: userPersonalization.sendFullImages,
     })
     .from(userPersonalization)
     .where(eq(userPersonalization.userId, userId))
@@ -43,6 +62,23 @@ export async function getPersonalization(
   return row ?? DEFAULT_PERSONALIZATION;
 }
 
+/**
+ * Saves a person's settings, if the profile and the memories fit into the
+ * limit.
+ *
+ * Older apps don't know the newer settings and leave them out. What is left out
+ * keeps its stored value, or saving the name on an old phone would reset the
+ * others. The limit is checked against the memory size that will hold
+ * afterwards, which may be the stored one.
+ *
+ * Checking and saving are one transaction, so a memory that is added at the
+ * same moment can't slip past the check.
+ *
+ * @param userId - The person.
+ * @param input - The profile, always complete, and any of the newer settings.
+ * @returns All settings as they are stored now.
+ * @throws {MemoryCapacityError} When it doesn't fit. Nothing is saved then.
+ */
 export async function updatePersonalization(
   userId: string,
   input: PersonalizationInput,
@@ -66,6 +102,9 @@ export async function updatePersonalization(
         preferredName: userPersonalization.preferredName,
         occupation: userPersonalization.occupation,
         about: userPersonalization.about,
+        minimumReplyWords: userPersonalization.minimumReplyWords,
+        imageMaxSide: userPersonalization.imageMaxSide,
+        sendFullImages: userPersonalization.sendFullImages,
       })
       .get();
   });
@@ -239,6 +278,14 @@ function candidate(input: MemoryInput) {
   };
 }
 
+/**
+ * Checks the limits for code outside this file, such as an import, which merges
+ * memories before it writes them.
+ *
+ * @param personalization - The profile and the memory size as they will be.
+ * @param rows - All memories as they will be, not only the new ones.
+ * @throws {MemoryCapacityError} When it doesn't fit.
+ */
 export function assertPersonalizationCapacity(
   personalization: Pick<
     Personalization,
@@ -249,6 +296,19 @@ export function assertPersonalizationCapacity(
   assertCapacity(personalization, rows);
 }
 
+/**
+ * Checks that a profile and its memories are not too much.
+ *
+ * All of it is sent with every message, so its size costs money each time. Each
+ * person can choose how much that may be. Two limits follow from it: the bytes
+ * of the finished text, and the number of memories. The error says that the
+ * limit can be raised, because the model passes it on when it wanted to
+ * remember something.
+ *
+ * @param personalization - The profile and the memory size.
+ * @param rows - All memories.
+ * @throws {MemoryCapacityError} When there are too many entries or bytes.
+ */
 function assertCapacity(
   personalization: Pick<
     Personalization,
@@ -273,6 +333,14 @@ type PersonalizationTransaction = Parameters<
   Parameters<typeof db.transaction>[0]
 >[0];
 
+/**
+ * Reads the settings inside a transaction. It does the same as
+ * `getPersonalization`, which reads outside of it and could see an older state.
+ *
+ * @param tx - The running transaction.
+ * @param userId - The person.
+ * @returns The settings, or the defaults when nothing was ever saved.
+ */
 function transactionPersonalization(
   tx: PersonalizationTransaction,
   userId: string,
@@ -284,6 +352,9 @@ function transactionPersonalization(
         preferredName: userPersonalization.preferredName,
         occupation: userPersonalization.occupation,
         about: userPersonalization.about,
+        minimumReplyWords: userPersonalization.minimumReplyWords,
+        imageMaxSide: userPersonalization.imageMaxSide,
+        sendFullImages: userPersonalization.sendFullImages,
       })
       .from(userPersonalization)
       .where(eq(userPersonalization.userId, userId))

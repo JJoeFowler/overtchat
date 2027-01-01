@@ -2,6 +2,10 @@ import "server-only";
 import { listOpenAIModels } from "@/lib/providers/server/http";
 import { applyOpenAIReasoningLevel } from "@/lib/providers/server/adapters/cloud-reasoning";
 import { catalogCapabilitiesFor } from "@/lib/providers/server/model-catalog";
+import {
+  wantsLongOpenAICache,
+  withoutLongOpenAICache,
+} from "@/lib/providers/server/openai-long-cache";
 import { createOpenAIResponsesModel } from "@/lib/providers/server/transports";
 import type { ProviderAdapter } from "@/lib/providers/server/types";
 
@@ -10,6 +14,10 @@ export const openAIAdapter: ProviderAdapter = {
   acceptsReasoningLevel: true,
   /**
    * Connects to a model through OpenAI's Responses API.
+   *
+   * The 12-hour cache takes a detour: the option is noticed here, taken out of
+   * the options, which the SDK would refuse, and written into the request by
+   * the transport. See `openai-long-cache.ts`.
    *
    * @param config - The model's settings.
    * @returns The model, the options that it starts with, which the
@@ -24,6 +32,7 @@ export const openAIAdapter: ProviderAdapter = {
         apiKey: config.apiKey,
         headers: config.headers,
         model: config.model,
+        longPromptCache: wantsLongOpenAICache(config.providerOptions),
       }),
       providerOptionsKey: "openai",
       // Replies are sent back in full instead of by the ID of OpenAI's copy.
@@ -38,7 +47,10 @@ export const openAIAdapter: ProviderAdapter = {
           : {}),
       },
       transformProviderOptions: (options) =>
-        applyOpenAIReasoningLevel(options, config.reasoningLevel),
+        applyOpenAIReasoningLevel(
+          withoutLongOpenAICache(options),
+          config.reasoningLevel,
+        ),
       promptCacheKind: "openai",
     };
   },

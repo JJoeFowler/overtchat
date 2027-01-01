@@ -20,9 +20,21 @@ import type { VoiceSessionGrant } from "@overtchat/shared";
 import { note, noteError, wantsFullErrors } from "@overtchat/shared/diagnostics";
 import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { i18n } from "@overtchat/shared/i18n";
+import { SpeakingClock } from "./speaking-clock";
 
 export { CallAudio } from "./call-audio";
 export { CALL_SIGNAL_MS } from "./call-signal";
+
+/**
+ * What the text parts of a message say, one below the other. Parts of other
+ * kinds, such as files and tool calls, are left out.
+ *
+ * @param message - a chat message, or anything with parts like one.
+ * @returns the text, empty if there is none.
+ */
+export function textOf(message: { parts: { type: string; text?: string }[] }): string {
+  return message.parts.flatMap((part) => (part.type === "text" ? [part.text ?? ""] : [])).join("\n");
+}
 
 export type VoiceClientStatus =
   | "connecting"
@@ -38,6 +50,11 @@ export interface VoiceClientCallbacks {
   onOutputLevel: (level: number) => void;
   onError: (error: Error) => void;
   onWarning?: (message: string | null) => void;
+  /**
+   * The server has new speaking times for this chat, so a screen that shows
+   * them can load them again.
+   */
+  onSpeakingSaved?: () => void;
 }
 
 /**
@@ -48,6 +65,22 @@ export const AUDIO_SAMPLE_RATE = 24_000;
 
 /** How long a call may hear nothing at all before it says so. */
 const SILENT_MICROPHONE_MS = 8_000;
+
+/**
+ * How often a call sends its speaking times. An app that crashes loses only
+ * what came after the last one that arrived.
+ */
+const SAVE_SPEAKING_EVERY_MS = 10_000;
+
+/**
+ * The waits before each try to send the last times of a call, which are often
+ * sent while the connection is gone. The first is at once, and after almost
+ * eight minutes there are no more.
+ */
+const SAVE_LAST_AGAIN_AFTER_MS = [0, 5_000, 15_000, 30_000, 60_000, 120_000, 240_000];
+
+/** Sound is 16-bit, which is two bytes for each sample. */
+const BYTES_PER_SAMPLE = 2;
 
 export interface VoiceAudio {
   start(onAudio: (data: ArrayBuffer) => void): Promise<void>;
@@ -99,11 +132,34 @@ export class OvertChatVoiceClient {
    */
   private silenceWarned = false;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly speaking = new SpeakingClock();
+  private speakingTimer: ReturnType<typeof setInterval> | undefined;
+  /**
+   * The last speaking times that the server confirmed, as they were sent. The
+   * same times are not sent twice.
+   */
+  private savedSpeaking = "";
+  /**
+   * The last message that the server accepted. Unlike `activeTurnId`, it stays
+   * when the answer is finished.
+   */
+  private acceptedTurnId: string | null = null;
+  /** A typed message whose text the server hasn't confirmed yet. */
+  private typedText: string | null = null;
+  /**
+   * The server refused the speaking times for good, so nothing more is sent.
+   */
+  private savingIsPointless = false;
   /**
    * The voice server has begun a session, which an opened connection alone does
    * not mean.
    */
   private accepted = false;
+  /**
+   * The last times are being sent, so that closing twice does not send them
+   * twice.
+   */
+  private savingLast = false;
 
   constructor(grant: VoiceSessionGrant, callbacks: VoiceClientCallbacks, private readonly platform: VoiceClientPlatform) {
     this.grant = grant;
@@ -120,7 +176,8 @@ export class OvertChatVoiceClient {
    *
    * An open connection is not enough: the voice server also opens one that it
    * then refuses. So this waits for its `session.created`, and only then says
-   * that it is listening and begins to watch for a silent microphone.
+   * that it is listening, begins to watch for a silent microphone, and sends
+   * the speaking times every ten seconds.
    *
    * If the call is closed while this runs, the microphone is closed again. If
    * connecting fails, the caller has to call `close`, which also closes the
@@ -206,6 +263,7 @@ export class OvertChatVoiceClient {
     }
     this.callbacks.onStatus("listening");
     this.watchForSilence();
+    this.speakingTimer = setInterval(() => void this.saveSpeaking(), SAVE_SPEAKING_EVERY_MS);
   }
 
   /**
@@ -310,7 +368,8 @@ export class OvertChatVoiceClient {
    * server has stopped the old answer and the voice server has ended it.
    * Otherwise the new answer would be spoken behind the old one, or the old one
    * would go on into the new turn. After that, sound is allowed again and the
-   * message goes out.
+   * message goes out. Its text is kept until the server confirms it, so that
+   * the speaking times count it as typed and not as spoken.
    *
    * A failed message does not hold up the next one.
    *
@@ -347,11 +406,15 @@ export class OvertChatVoiceClient {
       this.switchingTurns = false;
       this.suppressPlayback = false;
       this.callbacks.onStatus("thinking");
+      this.typedText = value;
       this.session.sendMessage(value);
       // Keep the submitted text visible until the canonical user event arrives.
       await this.waitFor(() => this.activeTurnId !== null && this.activeTurnId !== previousTurnId);
     });
-    this.submissions = submission.catch(() => { this.switchingTurns = false; });
+    this.submissions = submission.catch(() => {
+      this.switchingTurns = false;
+      this.typedText = null;
+    });
     return submission;
   }
 
@@ -392,13 +455,17 @@ export class OvertChatVoiceClient {
    *
    * First everybody who waits is told, and the microphone's sound isn't sent
    * any more. The microphone is closed even if the connection fails to close: a
-   * person who ends a call must be able to rely on that.
+   * person who ends a call must be able to rely on that. Stopping the sound
+   * comes before the last speaking times are sent, because it settles how much
+   * of the answer was heard. Sending them goes on after this returns, since it
+   * can take minutes without a network.
    *
    * @throws whatever closing the platform's sound throws.
    */
   async close(): Promise<void> {
     this.closing = true;
     clearTimeout(this.silenceTimer);
+    clearInterval(this.speakingTimer);
     this.notifyChange();
     // The microphone must stop even if the connection fails to close cleanly.
     try {
@@ -410,6 +477,7 @@ export class OvertChatVoiceClient {
     this.session = null;
     this.transport = null;
     this.clearPlayback();
+    void this.saveLastSpeaking();
     await this.platform.audio.close();
     this.callbacks.onInputLevel(0);
     this.callbacks.onOutputLevel(0);
@@ -420,13 +488,76 @@ export class OvertChatVoiceClient {
    * Tells the call which message is being answered now. The caller hears that
    * from the server, not from the voice server.
    *
-   * It ends the wait in `sendMessage`.
+   * It ends the wait in `sendMessage`. A new message also claims its speaking
+   * time, and the totals are sent at once. The same message, reported again in
+   * a row, counts once.
    *
    * @param id - the message, or null when its answer is finished.
+   * @param text - what the accepted message says, which tells a typed one from
+   *   one that was spoken at the same moment. Without it, the next message
+   *   after a typed one counts as typed.
    */
-  setActiveTurn(id: string | null): void {
+  setActiveTurn(id: string | null, text?: string): void {
     this.activeTurnId = id;
     this.notifyChange();
+    if (id === null || id === this.acceptedTurnId) return;
+
+    this.acceptedTurnId = id;
+    const typed = this.typedText !== null && (text === undefined || text.trim() === this.typedText);
+    this.speaking.messageAccepted(id, typed);
+    if (typed) this.typedText = null;
+    void this.saveSpeaking();
+  }
+
+  /**
+   * Sends how long both sides have spoken in this call.
+   *
+   * These are always the call's totals and not what is new, so that a lost
+   * request is made up for by the next. Nothing is sent before the first
+   * message, when nothing has changed, or once the server has refused. A
+   * refusal (400 to 499) comes from an older server or a deleted chat, and
+   * would come every time.
+   *
+   * @returns true if there is nothing left to do, which includes a refusal;
+   *   false if it should be tried again. It never throws.
+   */
+  private async saveSpeaking(): Promise<boolean> {
+    const body = JSON.stringify(this.speaking.soFar(Date.now()));
+    if (this.savingIsPointless || body === this.savedSpeaking || !this.acceptedTurnId) return true;
+
+    const response = await this.platform.fetch("/api/voice/speaking", {
+      method: "POST",
+      headers: { "X-OvertChat-Voice-Ticket": this.grant.token, "Content-Type": "application/json" },
+      body,
+      // Lets it finish when the page closes. Browsers refuse it for more than 64 KB.
+      keepalive: body.length < 60_000,
+    }).catch(() => undefined); // It is sent again with the next totals. `saveLastSpeaking` notes the final loss.
+    if (response && response.status >= 400 && response.status < 500) {
+      // An older server, or a deleted chat. It would say no every time.
+      this.savingIsPointless = true;
+      return true;
+    }
+    if (!response?.ok) return false;
+
+    this.savedSpeaking = body;
+    this.callbacks.onSpeakingSaved?.();
+    return true;
+  }
+
+  /**
+   * Sends the final times after a call has ended, and tries again for almost
+   * eight minutes if they don't get through. A call often ends because the
+   * network is gone, and there is no next request that would make up for this
+   * one. If every try fails, that is noted once. A second call does nothing.
+   */
+  private async saveLastSpeaking(): Promise<void> {
+    if (this.savingLast) return;
+    this.savingLast = true;
+    for (const wait of SAVE_LAST_AGAIN_AFTER_MS) {
+      if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+      if (await this.saveSpeaking()) return;
+    }
+    note("voice", "the last speaking times were never saved", { sessionId: this.grant.sessionId });
   }
 
   /**
@@ -467,6 +598,10 @@ export class OvertChatVoiceClient {
   private onAudio(buffer: ArrayBuffer, responseId: string): void {
     if (this.closing || this.suppressPlayback || responseId !== this.playableResponseId) return;
     this.platform.audio.play(buffer);
+    this.speaking.soundQueued(
+      (buffer.byteLength / BYTES_PER_SAMPLE / AUDIO_SAMPLE_RATE) * 1_000,
+      Date.now(),
+    );
     this.callbacks.onStatus("assistant-speaking");
   }
 
@@ -477,6 +612,7 @@ export class OvertChatVoiceClient {
    */
   private clearPlayback(): void {
     this.platform.audio.clear();
+    this.speaking.soundStopped(Date.now(), this.responseId !== null);
   }
 
   /**
@@ -511,9 +647,11 @@ export class OvertChatVoiceClient {
         this.clearPlayback();
         void this.cancelGeneration();
         this.callbacks.onStatus("user-speaking");
+        this.speaking.speechStarted(event.audio_start_ms);
         break;
       }
       case "input_audio_buffer.speech_stopped":
+        this.speaking.speechStopped(event.audio_end_ms);
         this.callbacks.onStatus("thinking");
         break;
       case "conversation.item.input_audio_transcription.failed":

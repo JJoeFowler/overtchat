@@ -4,6 +4,10 @@ const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   getChat: vi.fn(),
   getChatUsageTotals: vi.fn(),
+  getChatTurnCosts: vi.fn(),
+  getChatCacheTimes: vi.fn(),
+  getSpeakingTimes: vi.fn(),
+  cacheLifetimeOfChat: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -15,6 +19,14 @@ vi.mock("@/lib/db/chats", () => ({
 }));
 vi.mock("@/lib/db/usage", () => ({
   getChatUsageTotals: mocks.getChatUsageTotals,
+  getChatTurnCosts: mocks.getChatTurnCosts,
+  getChatCacheTimes: mocks.getChatCacheTimes,
+}));
+vi.mock("@/lib/db/voiceSpeaking", () => ({
+  getSpeakingTimes: mocks.getSpeakingTimes,
+}));
+vi.mock("@/lib/chat/cache-lifetime", () => ({
+  cacheLifetimeOfChat: mocks.cacheLifetimeOfChat,
 }));
 
 import { GET } from "./route";
@@ -45,6 +57,7 @@ describe("chat usage API", () => {
     mocks.getSession.mockResolvedValue({ user: { id: "owner" } });
     mocks.getChat.mockResolvedValue({ id: "chat", userId: "owner" });
     mocks.getChatUsageTotals.mockResolvedValue(totals);
+    mocks.getChatTurnCosts.mockResolvedValue({ turns: 2, averageNanoUsd: 3_100 });
   });
 
   it("requires authentication", async () => {
@@ -73,7 +86,21 @@ describe("chat usage API", () => {
     expect(mocks.getChatUsageTotals).not.toHaveBeenCalled();
   });
 
+  /**
+   * Every number that the header and the details show must arrive under its own
+   * name. The parts come from five different functions, so a mix-up, such as
+   * image costs among the chat's own, would go unnoticed without comparing the
+   * whole answer.
+   */
   it("returns response and image totals for the owning user", async () => {
+    // Arrange: each source gives something of its own, so that no two can be
+    // mistaken for each other. The breaks are only asked for once a lifetime is
+    // known.
+    const speaking = { userMs: 60_000, assistantMs: 30_000 };
+    const cache = { remainingMs: 5, breakAfterMs: 1, breaksMs: [2] };
+    mocks.getSpeakingTimes.mockResolvedValue(speaking);
+    mocks.cacheLifetimeOfChat.mockResolvedValue({ lastsMs: 9, breakAfterMs: 1 });
+    mocks.getChatCacheTimes.mockResolvedValue(cache);
     const images = { ...totals, generations: 1, totalCostNanoUsd: 77_405_000 };
     mocks.getChatUsageTotals.mockImplementation(
       async (_chatId: string, _userId: string, usageContext = "chat") =>
@@ -91,6 +118,15 @@ describe("chat usage API", () => {
       "owner",
       "image",
     );
-    await expect(response.json()).resolves.toEqual({ usage: totals, images });
+    // Assert: compared as a whole, so a part that is missing or too many fails
+    // too.
+    await expect(response.json()).resolves.toEqual({
+      usage: totals,
+      images,
+      turns: { turns: 2, averageNanoUsd: 3_100 },
+      speaking,
+      cache,
+    });
+    expect(mocks.getChatTurnCosts).toHaveBeenCalledWith("chat", "owner");
   });
 });

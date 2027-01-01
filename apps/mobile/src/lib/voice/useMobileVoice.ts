@@ -116,7 +116,10 @@ function createCall(chatId: string): VoiceCall {
   const session = new MobileVoiceSession({
     request,
     createAudio: callbacks => new CallAudio(new NativeVoiceAudio(callbacks)),
-    createClient: (grant, callbacks, audio) => new OvertChatVoiceClient(grant, callbacks, {
+    createClient: (grant, callbacks, audio) => new OvertChatVoiceClient(grant, {
+      ...callbacks,
+      onSpeakingSaved: () => screen()?.onSpeakingSaved(),
+    }, {
       audio,
       websocketUrl: path => `${base.replace(/^http/, "ws")}${path}`,
       fetch: request,

@@ -25,8 +25,12 @@ let finishClaim: () => void;
 let delayRelease: Promise<void> | undefined;
 let finishRelease: () => void;
 const ref = createRef<RealtimeVoiceSessionHandle>();
+/**
+ * What every test here starts a call with. The callbacks do nothing, because no
+ * test here looks at what they get.
+ */
 const props = { chatId: "existing-text-chat", projectId: null, modelConfigId: "model", modelLabel: "Model",
-  webSearchEnabled: false, reasoningLevel: "default" as const, onMessages: vi.fn(), onPersisted: vi.fn(), ref };
+  webSearchEnabled: false, openuiEnabled: false, reasoningLevel: "default" as const, onMessages: vi.fn(), onPersisted: vi.fn(), onSpeakingSaved: vi.fn(), ref };
 
 beforeEach(() => {
   const { window } = parseHTML('<html><body><div id="root"></div></body></html>');

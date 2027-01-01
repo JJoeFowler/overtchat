@@ -73,16 +73,24 @@ import {
   withRecentOpenUIPrograms,
   withSubmittedOpenUIAction,
 } from "@/lib/openui/actions";
-import { currentDateSystemPrompt } from "@/lib/chat/current-date";
+import { currentDateSystemPrompt, localDate } from "@/lib/chat/current-date";
+import { withTurnDate, withTurnDates } from "@/lib/chat/turn-date";
+import {
+  startingReplyLength,
+  withReplyLengthChanges,
+  withTurnReplyLength,
+} from "@/lib/chat/reply-length";
 import {
   assertChatAttachments,
   rejectAttachmentDownloads,
 } from "@/lib/chat/attachment-security";
 import { projectSystemPrompt } from "@/lib/chat/project-prompt";
 import {
+  isOpenAIHost,
   markAnthropicConversationCacheBoundary,
   markAnthropicSystemCacheBoundary,
   promptCacheKeyForChat,
+  withOpenAIAllowedTools,
   withOpenAIPromptCacheKey,
 } from "@/lib/chat/prompt-cache";
 import {
@@ -158,6 +166,7 @@ import { ensureChatTitle } from "@/lib/title";
 import { getProvider, modelIconForModel } from "@/lib/providers/catalog";
 import {
   memorySystemPrompt,
+  replyLengthSystemPrompt,
   userProfileSystemPrompt,
 } from "@/lib/personalization/prompt";
 import {
@@ -273,6 +282,9 @@ export async function runChat(
   }
 
   const resolvedProjectId = existingChat?.projectId ?? projectId ?? null;
+  const chatStartedAt = existingChat?.createdAt ?? new Date();
+  const startDate = localDate(timeZone, chatStartedAt);
+  const today = localDate(timeZone);
   const project = resolvedProjectId
     ? await getProject(resolvedProjectId, userId)
     : null;
@@ -288,6 +300,8 @@ export async function runChat(
     ? null
     : await getActivePersonalization(userId);
   const personalizationEnabled = activePersonalization !== null;
+  const minimumReplyWords =
+    activePersonalization?.personalization.minimumReplyWords;
 
   let messages = requestMessages;
   let truncateFromMessageId: string | undefined;
@@ -356,19 +370,29 @@ export async function runChat(
   const reasoningLevel = routed ? "default" : requestedReasoningLevel;
 
   const toolCallingEnabled = modelConfig.toolCallingEnabled !== false;
+  const spoken = parsedRequest.responseStyle === "voice";
+  // Tools and instructions come first in a prompt, so leaving some out of a
+  // spoken turn makes OpenAI charge for the whole chat again at every switch
+  // between typing and talking. Its API can list tools and forbid them for one
+  // turn. Other providers and gateways may not know that option, so the tools
+  // are not offered there.
+  const spokenKeepsTools =
+    spoken &&
+    modelConfig.providerId === "openai" &&
+    isOpenAIHost(modelConfig.baseUrl);
+  const screenToolsOffered = !spoken || spokenKeepsTools;
   // Clients advertise a renderer for interactive UI; voice answers stay spoken.
   const interactiveUiOffered =
     parsedRequest.openuiSupported === true &&
     toolCallingEnabled &&
-    parsedRequest.responseStyle !== "voice";
+    screenToolsOffered;
   const skills = toolCallingEnabled
     ? await resolveChatSkills({
         userId,
         interactiveUi: { offered: interactiveUiOffered, alwaysOn: openuiEnabled },
-        // A spoken answer has no card to press Send on.
+        // The card to press Send on is in the chat, not in a spoken answer.
         gmailCompose:
-          parsedRequest.gmailComposeSupported === true &&
-          parsedRequest.responseStyle !== "voice",
+          parsedRequest.gmailComposeSupported === true && screenToolsOffered,
         unattended: options.unattended !== undefined,
         // For a client that has the Scheduled page. A task does not schedule
         // tasks, and a chat that is not kept has nowhere to say what it
@@ -401,7 +425,15 @@ export async function runChat(
     messages = withSubmittedOpenUIAction(messages, parsedRequest.openuiAction);
     messages = withSkillRequests(messages, requestedSkills);
     messages = messages.map((message, index) => index === messages.length - 1
-      ? withTurnResponseStyle(message, parsedRequest.responseStyle ?? "text")
+      ? withTurnReplyLength(
+          withTurnDate(
+            withTurnResponseStyle(message, parsedRequest.responseStyle ?? "text"),
+            startDate,
+            today,
+            messages.slice(0, -1),
+          ),
+          minimumReplyWords,
+        )
       : message);
   }
   const continueMessage = continuing ? messages.at(-1) : undefined;
@@ -570,7 +602,7 @@ export async function runChat(
   const sandboxStatus =
     parsedRequest.codeExecutionSupported === true &&
     toolCallingEnabled &&
-    parsedRequest.responseStyle !== "voice"
+    screenToolsOffered
       ? await getSandboxStatus()
       : null;
   const sandboxInfo =
@@ -611,7 +643,7 @@ export async function runChat(
   const documentsEnabled =
     parsedRequest.documentsSupported === true &&
     toolCallingEnabled &&
-    parsedRequest.responseStyle !== "voice";
+    screenToolsOffered;
   const documentTools = createDocumentTools({
     userId,
     messages,
@@ -631,7 +663,16 @@ export async function runChat(
         withBridgedToolCalls(
           withSkillDocuments(
             withOpenUIActionContext(
-              withRecentOpenUIPrograms(withResponseStyle(inlined)),
+              withRecentOpenUIPrograms(
+                withReplyLengthChanges(
+                  withTurnDates(
+                    withResponseStyle(inlined, parsedRequest.responseStyle ?? "text"),
+                    startDate,
+                    today,
+                  ),
+                  minimumReplyWords,
+                ),
+              ),
             ),
             skills,
           ),
@@ -690,6 +731,9 @@ export async function runChat(
     activePersonalization
       ? userProfileSystemPrompt(activePersonalization.personalization)
       : null,
+    replyLengthSystemPrompt(
+      startingReplyLength(restoredContext.messages, minimumReplyWords),
+    ),
     activePersonalization
       ? memorySystemPrompt(activePersonalization.memories)
       : null,
@@ -704,7 +748,7 @@ export async function runChat(
     // Skills the user loads everywhere, then the manifest of the rest.
     ...skills.filter((skill) => skill.alwaysOn).map(skillDocument),
     availableSkillsPrompt(skills),
-    currentDateSystemPrompt(timeZone),
+    currentDateSystemPrompt(timeZone, chatStartedAt),
   ].filter((value): value is string => Boolean(value && value.trim()));
   const system = systemParts.length ? systemParts.join("\n\n") : undefined;
   const instructions = system
@@ -863,6 +907,14 @@ export async function runChat(
         : Object.assign({}, ...toolSources);
     const agentToolNames = Object.keys(agentTools);
     const toolsEnabled = agentToolNames.length > 0;
+    const screenToolNames: readonly string[] = [
+      ...DOCUMENT_TOOL_ORDER,
+      ...CODE_EXECUTION_TOOL_ORDER,
+      ...OPENUI_TOOL_ORDER,
+    ];
+    const spokenToolNames = agentToolNames.filter(
+      (name) => !screenToolNames.includes(name),
+    );
     const toolOrder = [
       ...(webToolsEnabled ? CHAT_TOOL_ORDER : []),
       ...(fileToolsEnabled ? FILE_TOOL_ORDER : []),
@@ -932,6 +984,10 @@ export async function runChat(
               model: modelConfig.model,
               usage: result.usage,
               pricing: modelConfig.pricing,
+              cacheWriteTtl:
+                promptCacheStrategy?.kind === "openai"
+                  ? promptCacheStrategy.ttl
+                  : undefined,
             });
             if (cost) stepCosts.push(cost);
             else hasUnpricedStep = true;
@@ -1027,9 +1083,12 @@ export async function runChat(
             stopWhen: interactiveUiOffered
               ? [isStepCount(50), hasSuccessfulOpenUI]
               : isStepCount(50),
-            toolChoice: "auto",
+            toolChoice: spokenKeepsTools && !spokenToolNames.length ? "none" : "auto",
             prepareStep,
-            providerOptions: requestProviderOptions,
+            providerOptions:
+              spokenKeepsTools && spokenToolNames.length
+                ? withOpenAIAllowedTools(requestProviderOptions, spokenToolNames)
+                : requestProviderOptions,
             ...(streamInclude ? { include: streamInclude } : {}),
           }).stream({ messages: modelMessages, abortSignal })
         : await new ToolLoopAgent<never, Record<string, never>>({
@@ -1077,7 +1136,7 @@ export async function runChat(
             cacheWriteTtl:
               promptCacheStrategy?.kind === "anthropic"
                 ? (promptCacheStrategy.cacheControl.ttl ?? "5m")
-                : undefined,
+                : promptCacheStrategy?.ttl,
           });
           if (cost) {
             stepCosts.push(cost);
@@ -1205,7 +1264,7 @@ export async function runChat(
                   cacheWriteTtl:
                     promptCacheStrategy?.kind === "anthropic"
                       ? (promptCacheStrategy.cacheControl.ttl ?? "5m")
-                      : undefined,
+                      : promptCacheStrategy?.ttl,
                 });
           completedGenerationUsage = {
             occurredAt: new Date(finishedAt),

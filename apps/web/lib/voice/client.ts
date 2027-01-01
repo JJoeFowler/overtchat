@@ -1,7 +1,11 @@
 "use client";
 import { OvertChatVoiceClient as VoiceClient, type VoiceAudio, type VoiceClientCallbacks } from "@overtchat/voice-client";
 import type { VoiceSessionGrant } from "@overtchat/shared";
+import { note, noteError } from "@overtchat/shared/diagnostics";
 import { apiUrl } from "@/lib/api-url";
+// Passed on for the call view, which gets what it needs for a call from this
+// module.
+export { textOf } from "@overtchat/voice-client";
 export type { VoiceClientStatus, VoiceClientCallbacks } from "@overtchat/voice-client";
 const AUDIO_SAMPLE_RATE = 24_000;
 const MIC_CHUNK_MS = 40;
@@ -38,6 +42,13 @@ class BrowserVoiceAudio implements VoiceAudio {
       channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true,
     } });
     if (this.closing) return this.close();
+    // The browser or the system can take the microphone away without an error.
+    // The call then only hears silence, which nothing else would explain.
+    for (const track of this.mediaStream.getAudioTracks()) {
+      track.onended = () => note("voice", "the browser took the microphone away");
+      track.onmute = () => note("voice", "the system silenced the microphone");
+      track.onunmute = () => note("voice", "the microphone is back");
+    }
     await this.setupAudio();
     if (this.closing) await this.close();
   }
@@ -68,7 +79,9 @@ class BrowserVoiceAudio implements VoiceAudio {
     ]) {
       try {
         node?.disconnect();
-      } catch {}
+      } catch {
+        // It was not connected yet, when the call ended while it was being set up.
+      }
     }
     this.capture = null;
     this.playback = null;
@@ -80,7 +93,7 @@ class BrowserVoiceAudio implements VoiceAudio {
     }
     for (const track of this.mediaStream?.getTracks() ?? []) track.stop();
     this.mediaStream = null;
-    await this.audioContext?.close().catch(() => undefined);
+    await this.audioContext?.close().catch((error) => noteError("voice", "could not close the sound", error));
     this.audioContext = null;
   }
   private async setupAudio(): Promise<void> {

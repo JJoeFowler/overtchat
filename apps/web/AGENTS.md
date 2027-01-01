@@ -172,6 +172,8 @@ redirect, extraction, size, and SSRF policy.
 
 `inlineUploads()` includes each message's documents up to a budget derived
 only from the model, so saved messages render identically across turns.
+Photos are shrunk there to the limit stored with each upload, never to the
+user's current setting, for the same reason.
 `lib/chat/file-tools.ts` reads the rest. Its results store character ranges into
 immutable uploads, never document text, and are rehydrated during replay. See
 [attachment reading](../../docs/development.md#chat-attachment-reading-validation).

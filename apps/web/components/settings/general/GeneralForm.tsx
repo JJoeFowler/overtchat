@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useTranslation } from "react-i18next";
@@ -10,6 +10,7 @@ import {
   parseAppLanguage,
   type AppLanguage,
 } from "@overtchat/shared/i18n";
+import { parseCentLimit } from "@overtchat/shared/turn-costs";
 import { useLanguagePreference } from "@/components/I18nProvider";
 import { useLocalStorage } from "@/lib/useLocalStorage";
 import {
@@ -22,6 +23,7 @@ import {
 import { SettingsChoiceGroup } from "../SettingsChoiceGroup";
 import { AccentPicker } from "./AccentPicker";
 import { AgentAlertsSection } from "./AgentAlertsSection";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
   SettingsPage,
@@ -40,7 +42,9 @@ import {
   DEFAULT_CONTEXT_METER_ENABLED,
 } from "@/lib/chat/context-meter";
 import {
+  AVERAGE_LIMIT_STORAGE_KEY,
   DEFAULT_SESSION_COST_ENABLED,
+  RISE_LIMIT_STORAGE_KEY,
   SESSION_COST_STORAGE_KEY,
 } from "@/lib/chat/session-cost";
 import {
@@ -60,10 +64,80 @@ const OPTIONS: Array<{ value: ThemeValue; icon: typeof Sun }> = [
 
 const LANGUAGES: AppLanguage[] = ["system", ...SUPPORTED_LOCALES];
 
+/**
+ * One line of the settings with a limit in cents, which is saved as it is
+ * typed. Empty means no warning.
+ *
+ * @remarks
+ * The text being typed and the saved number are kept apart. "0." is not a
+ * number yet, and turning it into one while typing would take the point away
+ * again. So the field shows the text while the person is in it and the saved
+ * number after they leave it. Anything that isn't a number above zero is saved
+ * as no limit, and the field is then empty.
+ *
+ * @param props.id - The field's id, which connects it with its title.
+ * @param props.storageKey - Where this browser keeps the limit.
+ * @param props.disabled - True while costs aren't shown at all, when a warning
+ *   would have no place to appear. The limit is kept.
+ */
+function CentLimitRow({
+  id,
+  storageKey,
+  title,
+  description,
+  disabled,
+}: {
+  id: string;
+  storageKey: string;
+  title: string;
+  description: string;
+  disabled: boolean;
+}) {
+  const { t } = useTranslation();
+  const [cents, setCents] = useLocalStorage<number | null>(storageKey, null);
+  // What is being typed, such as "0.", is not always a number yet.
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <SettingsRow
+      title={title}
+      description={description}
+      htmlFor={id}
+      align="center"
+      controlAlign="end"
+    >
+      <Input
+        id={id}
+        inputMode="decimal"
+        value={draft ?? cents ?? ""}
+        placeholder={t("settings.general.messages.costLimit.off")}
+        disabled={disabled}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          setCents(parseCentLimit(event.target.value));
+        }}
+        onBlur={() => setDraft(null)}
+      />
+    </SettingsRow>
+  );
+}
+
 const subscribe = () => () => {};
 const getSnapshot = () => true;
 const getServerSnapshot = () => false;
 
+/**
+ * The settings for how the app looks and what it shows with messages: theme,
+ * colors, font, language, message details, costs with their limits, and alerts.
+ *
+ * @remarks
+ * Every choice counts from the moment it's made, so there is no button to save.
+ * They belong to this browser, not to the account.
+ *
+ * The theme and the font are known only in the browser. The first drawing uses
+ * the defaults, and the saved choice follows right after, so that both drawings
+ * agree. A script applies the font when the page loads; `selectFont` also
+ * changes it right away.
+ */
 export function GeneralForm() {
   const { t } = useTranslation();
   const { theme, setTheme } = useTheme();
@@ -285,6 +359,22 @@ export function GeneralForm() {
             aria-label={t("settings.general.messages.sessionCost.toggle")}
           />
         </SettingsRow>
+
+        <CentLimitRow
+          id="average-cost-limit"
+          storageKey={AVERAGE_LIMIT_STORAGE_KEY}
+          title={t("settings.general.messages.costLimit.averageTitle")}
+          description={t("settings.general.messages.costLimit.averageDescription")}
+          disabled={!sessionCostEnabled}
+        />
+
+        <CentLimitRow
+          id="cost-rise-limit"
+          storageKey={RISE_LIMIT_STORAGE_KEY}
+          title={t("settings.general.messages.costLimit.riseTitle")}
+          description={t("settings.general.messages.costLimit.riseDescription")}
+          disabled={!sessionCostEnabled}
+        />
       </SettingsSection>
 
       <AgentAlertsSection />

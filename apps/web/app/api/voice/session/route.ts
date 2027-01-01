@@ -30,6 +30,7 @@ const inputSchema = z.object({
   modelConfigId: z.string().min(1),
   webSearchEnabled: z.boolean().default(false),
   reasoningLevel: z.enum(["default", "off", "on", ...REASONING_EFFORTS]).default("default"),
+  openuiEnabled: z.boolean().default(false),
   timeZone: z.string().max(100).default("UTC"),
   /** The session of the same call that lost its connection. */
   replacesSessionId: z.string().min(1).max(100).optional(),
@@ -136,6 +137,7 @@ export async function POST(request: Request) {
     reasoningLevel: parsed.data.reasoningLevel,
     modelConfigId: modelConfig.id,
     webSearchEnabled,
+    openuiEnabled: parsed.data.openuiEnabled,
     timeZone: normalizeTimeZone(parsed.data.timeZone),
   });
   const grant: VoiceSessionGrant = {

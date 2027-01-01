@@ -12,6 +12,7 @@ import {
 } from "@ai-sdk/provider";
 import { wrapLanguageModel } from "ai";
 import { openAICompatibleToolImagesMiddleware } from "@/lib/providers/server/openai-compatible-tool-images";
+import { fetchWithLongOpenAICache } from "@/lib/providers/server/openai-long-cache";
 import { fetchWithHeaders } from "@/lib/providers/server/request-headers";
 
 interface TransportConfig {
@@ -28,14 +29,25 @@ interface TransportConfig {
   ) => Record<string, unknown>;
 }
 
+/**
+ * Creates a model that is asked through OpenAI's Responses API.
+ *
+ * @param config - The name, address, key, headers and model. `longPromptCache`
+ *   asks for OpenAI's 12-hour cache. That needs its own `fetch`, which takes
+ *   the place of the one that adds the headers and therefore adds them, too.
+ * @returns The model. Nothing is sent yet.
+ */
 export function createOpenAIResponsesModel(
-  config: TransportConfig,
+  config: TransportConfig & { longPromptCache?: boolean },
 ): LanguageModelV4 {
   return createOpenAI({
     name: config.providerName,
     baseURL: config.baseUrl,
     apiKey: credential(config.apiKey),
     ...customFetch(config),
+    ...(config.longPromptCache
+      ? { fetch: fetchWithLongOpenAICache(fetchWithHeaders(config.headers)) }
+      : {}),
   }).responses(config.model);
 }
 

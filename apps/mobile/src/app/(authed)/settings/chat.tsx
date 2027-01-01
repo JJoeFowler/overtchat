@@ -1,9 +1,12 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { parseCentLimit } from "@overtchat/shared/turn-costs";
 import { useChatPreferences, setChatPreferences } from "@/lib/chatPreferences";
 import {
   SettingsPage,
   Section,
   Choice,
+  Field,
   Toggle,
   Row,
   QueryState,
@@ -21,6 +24,17 @@ import {
 import { useSettingsQuery, useSettingsMutation } from "@/lib/queries/settings";
 import type { AvailableMcpServer } from "@overtchat/shared/admin-settings";
 
+/**
+ * The settings page for chats and tools.
+ *
+ * Two kinds of settings stand side by side. How messages look, the cost limits,
+ * web search and cards are kept on this phone and work at once. The MCP servers
+ * are kept by the server: they are read again whenever the page comes to the
+ * front, and one change is saved at a time.
+ *
+ * The two limits for costs appear only while the costs are shown, since they do
+ * nothing without those numbers.
+ */
 export default function ChatSettings() {
   const { t } = useTranslation();
   const prefs = useChatPreferences();
@@ -66,6 +80,24 @@ export default function ChatSettings() {
           value={prefs.sessionCost}
           onChange={(sessionCost) => setChatPreferences({ sessionCost })}
         />
+        {prefs.sessionCost && (
+          <>
+            <CentLimitField
+              label={t("settings.general.messages.costLimit.averageTitle")}
+              hint={t("settings.general.messages.costLimit.averageDescription")}
+              cents={prefs.averageCostLimit}
+              onChange={(averageCostLimit) =>
+                setChatPreferences({ averageCostLimit })
+              }
+            />
+            <CentLimitField
+              label={t("settings.general.messages.costLimit.riseTitle")}
+              hint={t("settings.general.messages.costLimit.riseDescription")}
+              cents={prefs.costRiseLimit}
+              onChange={(costRiseLimit) => setChatPreferences({ costRiseLimit })}
+            />
+          </>
+        )}
       </Section>
       <Section
         title={t("tools.builtIn.title")}
@@ -122,6 +154,49 @@ export default function ChatSettings() {
         </Section>
       )}
     </SettingsPage>
+  );
+}
+
+/**
+ * A limit in cents that is saved as it is typed. Empty means no warning.
+ *
+ * The text being typed is kept as it is, because "0." isn't a number yet, and
+ * writing the saved number back into the field would take the point away again.
+ * When the field loses the focus, it shows what was really saved, so a text
+ * that isn't a number disappears there.
+ *
+ * @param label - What is limited.
+ * @param hint - The sentence below it.
+ * @param cents - The saved limit, or null for none.
+ * @param onChange - Gets the new limit after every key.
+ */
+function CentLimitField({
+  label,
+  hint,
+  cents,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  cents: number | null;
+  onChange: (cents: number | null) => void;
+}) {
+  const { t } = useTranslation();
+  // What is being typed, such as "0.", is not always a number yet.
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <Field
+      label={label}
+      hint={hint}
+      keyboardType="decimal-pad"
+      placeholder={t("settings.general.messages.costLimit.off")}
+      value={draft ?? cents?.toString() ?? ""}
+      onChangeText={(text) => {
+        setDraft(text);
+        onChange(parseCentLimit(text));
+      }}
+      onBlur={() => setDraft(null)}
+    />
   );
 }
 function RowEmpty() {

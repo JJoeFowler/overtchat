@@ -21,6 +21,7 @@ import { syntheticAdapter } from "@/lib/providers/server/adapters/synthetic";
 import { vllmAdapter } from "@/lib/providers/server/adapters/vllm";
 import { ProviderConfigurationError } from "@/lib/providers/server/errors";
 import { appendPath } from "@/lib/providers/server/http";
+import { wantsLongOpenAICache } from "@/lib/providers/server/openai-long-cache";
 import { requiredOutputLimitMiddleware } from "@/lib/providers/server/output-budget";
 import { connectionHeaders } from "@/lib/providers/server/request-headers";
 import type {
@@ -56,6 +57,31 @@ export interface ConfiguredLanguageModel {
   promptCacheStrategy: PromptCacheStrategy | undefined;
 }
 
+/**
+ * Turns a model's saved settings into one that can be asked, whichever provider
+ * it has. Chats, titles, the router and the test in the settings all come
+ * through here, so they behave the same.
+ *
+ * 1. Checks the settings, and refuses a thinking level for a provider that
+ *    takes none.
+ * 2. Lets the provider's adapter create the model. An error in there is
+ *    reported as an error of the settings.
+ * 3. Puts the administrator's options over the adapter's own, so the
+ *    administrator's choice wins, and lets the adapter change the result where
+ *    the SDK wants it differently.
+ * 4. Adds what works for every model: thoughts written between `<thought>` or
+ *    `<think>` marks are separated from the reply. A provider that needs a
+ *    limit on the output gets one.
+ *
+ * The cache strategy is read from the options before the adapter changed them.
+ * The change takes out OpenAI's "12h", and without it the cost would be worked
+ * out for the usual cache.
+ *
+ * @param config - The model's settings with the key and the headers.
+ * @returns The model, its options under the provider's name, those for a reply
+ *   that is continued if there are any, and how it caches prompts.
+ * @throws {ProviderConfigurationError} When the settings can't work.
+ */
 export function createConfiguredLanguageModel(
   config: ProviderModelConfig,
 ): ConfiguredLanguageModel {
@@ -122,16 +148,25 @@ export function createConfiguredLanguageModel(
       : {}),
     promptCacheStrategy: resolvePromptCacheStrategy(
       resolved.promptCacheKind,
-      options,
+      configuredOptions,
     ),
   };
 }
 
+/**
+ * How a provider caches prompts, in one form for all providers.
+ *
+ * @param kind - The provider's way of caching. Undefined for one without it.
+ * @param providerOptions - The options before the adapter changed them.
+ * @returns The strategy with what was configured for it, or undefined.
+ */
 function resolvePromptCacheStrategy(
   kind: "anthropic" | "openai" | undefined,
   providerOptions: Record<string, unknown>,
 ): PromptCacheStrategy | undefined {
-  if (kind === "openai") return { kind };
+  if (kind === "openai") {
+    return wantsLongOpenAICache(providerOptions) ? { kind, ttl: "12h" } : { kind };
+  }
   if (kind !== "anthropic") return undefined;
 
   return {

@@ -2,7 +2,7 @@ import {
   BottomSheetBackdrop,
   type BottomSheetBackdropProps,
   BottomSheetModal,
-  BottomSheetView,
+  BottomSheetScrollView,
 } from "@gorhom/bottom-sheet";
 import { SheetBackdrop, SheetHandle } from "@/components/ui/SheetChrome";
 import { forwardRef, useCallback } from "react";
@@ -10,11 +10,27 @@ import { useTranslation } from "react-i18next";
 import { StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ContextMeterValues } from "@overtchat/shared/context-meter";
+import {
+  formatCents,
+  formatCentsChange,
+  type TurnCosts,
+} from "@overtchat/shared/turn-costs";
+import {
+  formatMinutes,
+  formatTimer,
+  type CacheOnDevice,
+  type SpeakingTimes,
+} from "@overtchat/shared/chat-times";
 import { formatNanoUsd, type UsageTotals } from "@overtchat/shared/usage";
 import { useFormatLocale } from "@/components/I18nProvider";
-import { ContextRing, useContextTone } from "@/components/ui/ContextRing";
+import {
+  ContextRing,
+  useContextTone,
+  useWarningTone,
+} from "@/components/ui/ContextRing";
 import type { ChatUsageSummary } from "@/lib/chat/useChatUsageSummary";
 import { useTheme } from "@/lib/theme";
+import { useNow } from "@/lib/useNow";
 
 export type ChatUsageSheetRef = BottomSheetModal;
 
@@ -22,8 +38,25 @@ function formatInteger(value: number, locale: string): string {
   return Math.round(value).toLocaleString(locale);
 }
 
-function DetailRow({ label, value }: { label: string; value: string }) {
+/**
+ * One line of the sheet, a label on the left and its value on the right. The
+ * value can be selected, so that a number can be copied.
+ *
+ * @param value - The value, already written the way the person's language does.
+ * @param warning - Whether the value is over a limit the person has set, which
+ *   gives it the warning's color.
+ */
+function DetailRow({
+  label,
+  value,
+  warning = false,
+}: {
+  label: string;
+  value: string;
+  warning?: boolean;
+}) {
   const { colors, fonts } = useTheme();
+  const tone = useWarningTone();
   return (
     <View style={styles.row}>
       <Text
@@ -38,7 +71,10 @@ function DetailRow({ label, value }: { label: string; value: string }) {
         selectable
         style={[
           styles.rowValue,
-          { color: colors.popoverForeground, fontFamily: fonts.mono },
+          {
+            color: warning ? tone : colors.popoverForeground,
+            fontFamily: fonts.mono,
+          },
         ]}
       >
         {value}
@@ -99,6 +135,218 @@ function ContextSection({ values }: { values: ContextMeterValues }) {
         />
       )}
     </View>
+  );
+}
+
+/**
+ * What a turn costs and how long the messages are. A turn is one message of the
+ * person and everything that answers it.
+ *
+ * The average and its rise appear only when at least one turn has a price. The
+ * rise compares the median cost of the last ten priced turns with that of the
+ * ten before, so a chat with fewer than twenty of them says that it isn't known
+ * yet instead of leaving the line out: the person can see that it will come. A
+ * number over its limit has the warning's color, and a sentence at the end says
+ * what the color means.
+ *
+ * @param costs - The numbers of the chat. Costs are in billionths of a dollar,
+ *   words are the average of the last five messages on each side.
+ * @param overLimit - Which of the two limits is passed; missing when none is
+ *   set.
+ * @param divider - Whether a section stands above, to be parted by a line.
+ */
+function TurnsSection({
+  costs,
+  overLimit,
+  divider,
+}: {
+  costs: TurnCosts;
+  overLimit: ChatUsageSummary["overLimit"];
+  divider: boolean;
+}) {
+  const { colors, fonts } = useTheme();
+  const { t } = useTranslation();
+  const locale = useFormatLocale();
+  const tone = useWarningTone();
+  return (
+    <View
+      style={[
+        styles.section,
+        divider && [styles.divider, { borderColor: colors.border }],
+      ]}
+    >
+      <View style={styles.sectionHeader}>
+        <Text
+          accessibilityRole="header"
+          style={[
+            styles.sectionTitle,
+            styles.sectionCopy,
+            { color: colors.popoverForeground, fontFamily: fonts.sansSemiBold },
+          ]}
+        >
+          {t("chat.usage.turns")}
+        </Text>
+        <Text
+          selectable
+          style={[
+            styles.costValue,
+            { color: colors.popoverForeground, fontFamily: fonts.mono },
+          ]}
+        >
+          {formatInteger(costs.turns, locale)}
+        </Text>
+      </View>
+      {costs.averageNanoUsd !== undefined && (
+        <>
+          <DetailRow
+            label={t("chat.usage.averagePerTurn")}
+            value={formatCents(costs.averageNanoUsd)}
+            warning={overLimit?.average}
+          />
+          <DetailRow
+            label={t("chat.usage.rise")}
+            value={
+              costs.riseNanoUsd === undefined
+                ? t("chat.usage.riseUnknown")
+                : formatCentsChange(costs.riseNanoUsd)
+            }
+            warning={overLimit?.rise}
+          />
+        </>
+      )}
+      {costs.words?.user !== undefined && (
+        <DetailRow
+          label={t("chat.usage.userWords")}
+          value={formatInteger(costs.words.user, locale)}
+        />
+      )}
+      {costs.words?.assistant !== undefined && (
+        <DetailRow
+          label={t("chat.usage.assistantWords")}
+          value={formatInteger(costs.words.assistant, locale)}
+        />
+      )}
+      {(overLimit?.average || overLimit?.rise) && (
+        <Text
+          style={[
+            styles.sectionSummary,
+            { color: tone, fontFamily: fonts.sansRegular },
+          ]}
+        >
+          {t("chat.usage.overLimit")}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+/**
+ * How long each side spoke in calls, how fast, and how long the provider's
+ * cache still lasts. Each part is left out if it isn't known: a chat without a
+ * call has no speaking times, and a model without a cache has no countdown.
+ *
+ * The speed is in words a minute. A side that has spoken for less than five
+ * seconds has none yet, as the number would only jump around.
+ *
+ * @param speaking - The times of all this chat's calls together.
+ * @param cache - When the cache ends, and the breaks that outlasted it.
+ * @param divider - Whether a section stands above, to be parted by a line.
+ */
+function TimeSection({
+  speaking,
+  cache,
+  divider,
+}: {
+  speaking: SpeakingTimes | undefined;
+  cache: CacheOnDevice | undefined;
+  divider: boolean;
+}) {
+  const { colors, fonts } = useTheme();
+  const { t } = useTranslation();
+  return (
+    <View
+      style={[
+        styles.section,
+        divider && [styles.divider, { borderColor: colors.border }],
+      ]}
+    >
+      <Text
+        accessibilityRole="header"
+        style={[
+          styles.sectionTitle,
+          { color: colors.popoverForeground, fontFamily: fonts.sansSemiBold },
+        ]}
+      >
+        {t("chat.usage.time")}
+      </Text>
+      {speaking && (
+        <>
+          <DetailRow
+            label={t("chat.usage.userSpoke")}
+            value={formatTimer(speaking.userMs)}
+          />
+          <DetailRow
+            label={t("chat.usage.assistantSpoke")}
+            value={formatTimer(speaking.assistantMs)}
+          />
+          <DetailRow
+            label={t("chat.usage.bothSpoke")}
+            value={formatTimer(speaking.userMs + speaking.assistantMs)}
+          />
+        </>
+      )}
+      {speaking?.userWordsPerMinute !== undefined && (
+        <DetailRow
+          label={t("chat.usage.userPace")}
+          value={String(speaking.userWordsPerMinute)}
+        />
+      )}
+      {speaking?.assistantWordsPerMinute !== undefined && (
+        <DetailRow
+          label={t("chat.usage.assistantPace")}
+          value={String(speaking.assistantWordsPerMinute)}
+        />
+      )}
+      {cache && <CacheRows cache={cache} />}
+    </View>
+  );
+}
+
+/**
+ * The countdown of the cache, and the breaks in this chat that were longer than
+ * the cache lasts. After such a break the next message had to pay for the whole
+ * context again, so each is listed with its length.
+ *
+ * It is a component of its own because it ticks every second, which would
+ * otherwise redraw the whole sheet. At zero it says that the cache is gone.
+ *
+ * @param cache - The end on the phone's own clock, the length from which a
+ *   break counts, and the breaks, all in milliseconds.
+ */
+function CacheRows({ cache }: { cache: CacheOnDevice }) {
+  const { t } = useTranslation();
+  const now = useNow(1_000);
+  const left = cache.endsAt - now;
+  return (
+    <>
+      <DetailRow
+        label={t("chat.usage.cacheLeft")}
+        value={left > 0 ? formatTimer(left) : t("chat.usage.cacheGone")}
+      />
+      <DetailRow
+        label={t("chat.usage.breaks", {
+          duration: formatMinutes(cache.breakAfterMs),
+        })}
+        value={String(cache.breaksMs.length)}
+      />
+      {cache.breaksMs.map((duration, index) => (
+        <DetailRow
+          key={index}
+          label={t("chat.usage.breakNumber", { number: index + 1 })}
+          value={formatMinutes(duration)}
+        />
+      ))}
+    </>
   );
 }
 
@@ -196,7 +444,18 @@ function CostSection({
   );
 }
 
-/** Usage details for the open chat, in the same sheet style as the other chat sheets. */
+/**
+ * Usage details for the open chat, in the same sheet style as the other chat
+ * sheets.
+ *
+ * The sections follow the header chip that opens it: context, turns, time, cost
+ * of the replies, cost of the pictures. Each appears only when something is
+ * known about it, and has a line above it if another came before. If there is
+ * none of them, a sentence says that there are no numbers.
+ *
+ * @param usage - The same numbers as in the chip; undefined for a chat without
+ *   any.
+ */
 export const ChatUsageSheet = forwardRef<
   ChatUsageSheetRef,
   { usage: ChatUsageSummary | undefined }
@@ -221,6 +480,8 @@ export const ChatUsageSheet = forwardRef<
   const context = usage?.context;
   const session = usage?.session;
   const images = usage?.images;
+  const turns = usage?.turns;
+  const time = usage?.speaking || usage?.cache;
 
   return (
     <BottomSheetModal
@@ -235,8 +496,8 @@ export const ChatUsageSheet = forwardRef<
       }}
       handleIndicatorStyle={{ backgroundColor: colors.mutedForeground }}
     >
-      <BottomSheetView
-        style={[styles.body, { paddingBottom: 16 + insets.bottom }]}
+      <BottomSheetScrollView
+        contentContainerStyle={[styles.body, { paddingBottom: 16 + insets.bottom }]}
       >
         <Text
           accessibilityRole="header"
@@ -248,12 +509,26 @@ export const ChatUsageSheet = forwardRef<
           {t("chat.usage.title")}
         </Text>
         {context && <ContextSection values={context} />}
+        {turns && (
+          <TurnsSection
+            costs={turns}
+            overLimit={usage?.overLimit}
+            divider={!!context}
+          />
+        )}
+        {time && (
+          <TimeSection
+            speaking={usage?.speaking}
+            cache={usage?.cache}
+            divider={!!(context || turns)}
+          />
+        )}
         {session && (
           <CostSection
             title={t("chat.usage.session")}
             summary={t("chat.usage.tokensCount", { count: formatInteger(session.totalTokens, locale) })}
             usage={session}
-            divider={!!context}
+            divider={!!(context || turns || time)}
           />
         )}
         {images && (
@@ -264,10 +539,10 @@ export const ChatUsageSheet = forwardRef<
               formattedCount: formatInteger(images.generations, locale),
             })}
             usage={images}
-            divider={!!(context || session)}
+            divider={!!(context || turns || time || session)}
           />
         )}
-        {!context && !session && !images && (
+        {!context && !turns && !time && !session && !images && (
           <Text
             style={[
               styles.sectionSummary,
@@ -277,7 +552,7 @@ export const ChatUsageSheet = forwardRef<
             {t("chat.mobile.usage.empty")}
           </Text>
         )}
-      </BottomSheetView>
+      </BottomSheetScrollView>
     </BottomSheetModal>
   );
 });
@@ -299,6 +574,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 16,
   },
-  rowLabel: { fontSize: 14 },
+  rowLabel: { flexShrink: 1, fontSize: 14 },
   rowValue: { fontSize: 14 },
 });

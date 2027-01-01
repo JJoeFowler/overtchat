@@ -17,12 +17,14 @@ import type { CallEndReason, MobileVoiceSession, VoiceState } from "./session";
 
 /**
  * What a chat screen does with what its call brings: a new message, the whole
- * chat loaded again, and a chat that is now saved on the server.
+ * chat loaded again, a chat that is now saved on the server, and new speaking
+ * times.
  */
 export type VoiceScreen = {
   onMessage: (message: UIMessage) => void;
   onRefresh: (messages: UIMessage[]) => void;
   onPersisted: () => void;
+  onSpeakingSaved: () => void;
 };
 
 /**

@@ -11,6 +11,7 @@ import { MAX_BYTES_IMAGE } from "@/lib/extract";
 import { allocateTokenBudget } from "@/lib/chat/chat-files";
 import { measureTokens, rangeEnd } from "@/lib/chat/document-text";
 import { assertFetchedImageContent } from "@/lib/image-content";
+import { shrinkImage } from "@/lib/uploads/shrink-image";
 import { SANDBOX_UPLOADS_DIR } from "@overtchat/shared";
 
 type Part = UIMessagePart<UIDataTypes, UITools>;
@@ -26,6 +27,15 @@ export function uploadPath(id: string): string {
   return path.join(UPLOADS_DIR, id);
 }
 
+/**
+ * Stores the record of an uploaded file. Its bytes are already on the disk
+ * under the same id, because a record without a file would show the person
+ * something that can't be opened.
+ *
+ * @param row - What is known about the file.
+ * @throws {Error} When the database refuses it. The caller then has to remove
+ *   the file.
+ */
 export async function createUpload(row: {
   id: string;
   userId: string;
@@ -36,6 +46,12 @@ export async function createUpload(row: {
   pageCount: number | null;
   extractedText: string | null;
   truncated: boolean;
+  /**
+   * Longest side in pixels of the copy that models get. Left out, they get the
+   * image as it is. It is kept with each image, so that a new setting never
+   * changes an older chat.
+   */
+  imageMaxSide?: number | null;
 }): Promise<void> {
   await db.insert(uploads).values(row);
 }
@@ -88,6 +104,20 @@ export async function storeFetchedImage(input: {
   return { uploadUrl: `${UPLOAD_URL_PREFIX}${id}` };
 }
 
+/**
+ * Reads back an image that was stored from the web, such as one a tool found.
+ *
+ * The address comes out of a chat, so it must have exactly the form that
+ * `storeFetchedImage` returns, and the image must belong to the person. The
+ * content is checked again against its type when it is read. If the file can't
+ * be read or isn't what it should be, that is noted in the log with the
+ * upload's id, and the caller goes on without the image.
+ *
+ * @param uploadUrl - The address of the upload.
+ * @param userId - The person who must own it.
+ * @returns The image with its name and type, or null for anything that isn't a
+ *   readable image of this person. It doesn't reject for a missing file.
+ */
 export async function readFetchedImage(
   uploadUrl: string,
   userId: string,
@@ -166,14 +196,36 @@ const SPREADSHEET_PREVIEW_TOKENS = 2_000;
 
 /**
  * Rewrites `file` parts that reference our uploads route:
- *   - image uploads → inline `data:` URL so upstream providers can fetch bytes
- *     without going through our auth
- *   - document uploads with extracted text → wrapped in Anthropic-style
- *     <documents>…</documents> XML, prepended before the user's text on the
- *     same message (Anthropic docs: "queries at the end can improve response
- *     quality by up to 30%"). A document beyond its share of `tokenBudget`
- *     is cut at a line break, with a note saying where reading resumes.
- * Missing/unauthorized uploads are dropped.
+ * - image uploads become an inline `data:` URL, so upstream providers can fetch
+ *   bytes without going through our auth, shrunk to the limit kept with the
+ *   upload;
+ * - document uploads with extracted text are wrapped in Anthropic-style
+ *   `<documents>…</documents>` XML, prepended before the user's text on the
+ *   same message (Anthropic docs: "queries at the end can improve response
+ *   quality by up to 30%"). A document beyond its share of `tokenBudget` is cut
+ *   at a line break, with a note saying where reading resumes.
+ *
+ * Uploads that no longer exist or belong to somebody else are dropped. A
+ * document without extracted text is left out as well. The model isn't told in
+ * any of these cases, except that with code execution such a document's path is
+ * still named. An image whose record exists but whose file can't be read makes
+ * the whole call fail.
+ *
+ * An image without a limit of its own is sent as it was uploaded: it was added
+ * before there was a limit, or with the switch for full size on. The result
+ * depends only on the messages, the uploads and the options, never on the
+ * person's current settings, because providers charge a chat in full again as
+ * soon as an earlier part of it differs.
+ *
+ * With code execution, each message with files also names their paths. If there
+ * is a `tokenBudget`, only a preview of each spreadsheet is sent then, since a
+ * program can read it whole.
+ *
+ * @param uiMessages - The chat's messages, which aren't changed.
+ * @param userId - The person whose uploads may be used.
+ * @param options - See `InlineUploadOptions`.
+ * @returns New messages in the same order, without references to uploads.
+ * @throws {Error} When the file of an image can't be read.
  */
 export async function inlineUploads(
   uiMessages: UIMessage[],
@@ -195,7 +247,10 @@ export async function inlineUploads(
             `${SANDBOX_UPLOADS_DIR}/${options.fileNames?.get(id) ?? row.filename}`,
           );
           if (row.category === "image") {
-            const bytes = await fsp.readFile(uploadPath(id));
+            const original = await fsp.readFile(uploadPath(id));
+            const bytes = row.imageMaxSide
+              ? await shrinkImage(original, row.mediaType, row.imageMaxSide)
+              : original;
             const dataUrl = `data:${row.mediaType};base64,${bytes.toString("base64")}`;
             rest.push({ ...part, url: dataUrl });
           } else if (row.extractedText) {

@@ -25,6 +25,15 @@ export const settings = {
         description: "Zeige die Sitzungskosten in der Chat-Kopfzeile an.",
         toggle: "Sitzungskosten anzeigen",
       },
+      costLimit: {
+        off: "Aus",
+        averageTitle: "Bei hohen Durchschnittskosten pro Runde warnen",
+        averageDescription:
+          "Limit in Cent, zum Beispiel 1,5. Darüber wechseln die Kosten die Farbe. Leer lassen für keine Warnung.",
+        riseTitle: "Bei steigenden Kosten pro Runde warnen",
+        riseDescription:
+          "Limit in Cent. Vergleicht die letzten 10 Runden mit den 10 davor. Leer lassen für keine Warnung.",
+      },
     },
   },
   appearance: {

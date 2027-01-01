@@ -434,7 +434,13 @@ it("migrates an existing database without changing chats, messages or uploads", 
         last_seen_at: null,
       })),
       before[1],
-      before[2],
+      // Another migration adds a size limit for photos, which files from before
+      // it do not have. They must not get one afterwards, or older chats would
+      // change.
+      (before[2] as Record<string, unknown>[]).map((upload) => ({
+        ...upload,
+        image_max_side: null,
+      })),
     ]);
     expect(previous.prepare("SELECT * FROM chat_shares").all()).toEqual([]);
     expect(previous.prepare("PRAGMA foreign_key_check").all()).toEqual([]);

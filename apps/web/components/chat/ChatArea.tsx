@@ -1,5 +1,6 @@
 "use client";
 
+import { cacheOnDevice } from "@overtchat/shared/chat-times";
 import type { OpenUIAction, PanelFile } from "@overtchat/shared";
 
 import {
@@ -132,6 +133,7 @@ import { buildChatHandoffContext } from "@overtchat/shared";
 import { agentConnectionListQuery } from "@/lib/queries/agentConnections";
 import { hasSeveralAgentFolders, recentAgentSetups } from "@/lib/agents/setups";
 import { agentForkDraftKey } from "@/lib/agents/sessionDraft";
+import { keepDraft } from "@/lib/agents/keep-draft";
 
 const MESSAGE_STATS_STORAGE_KEY = "overtchat_stats_for_nerds";
 const REASONING_LEVELS_STORAGE_KEY = "overtchat_reasoning_levels";
@@ -173,6 +175,55 @@ interface Props {
   ) => ReactNode;
 }
 
+/**
+ * One chat on the page: its header, messages, composer, call and side panel. It
+ * is where everything about the open chat comes together.
+ *
+ * @remarks
+ * **The server owns a saved chat.** For it, only the newest message and what is
+ * wanted (`action`) are sent, and the server puts the conversation together
+ * from its own storage. A temporary chat is saved nowhere, so there the whole
+ * conversation is sent each time.
+ *
+ * **A reply goes on without this page.** `useChat` holds the messages and the
+ * stream, `useChatGeneration` joins a running reply again after a reload or a
+ * lost connection, and `useChatQueue` holds messages that were sent while
+ * another reply was running. The first message in the queue can already be
+ * shown as sent (`preview`) before the server has accepted it.
+ *
+ * **State kept here:** which model and level are chosen, what was asked for
+ * once (a search, an interactive answer, a picture; each is cleared after
+ * sending and when the model changes), the connectors and MCP servers of this
+ * chat, how far back the messages are loaded, whether the chat is saved yet,
+ * whether it's temporary, whether a call is running, and what the side panel
+ * shows. Choices that hold for every chat, such as the level for each model,
+ * are in local storage.
+ *
+ * **Effects, in order:** set the page's title; focus the composer, but not on
+ * touch screens, where the keyboard would cover the page; keep refs up to date
+ * for callbacks that outlive one drawing; open a document in the side panel
+ * while it's being written; and send `initialQuery` once, as soon as a model is
+ * chosen.
+ *
+ * **When a reply ends,** the cached data that it can have changed is marked as
+ * out of date. How much that is depends on how it ended: see `onFinish` for a
+ * reply that this page followed to its end, `handleGenerationSettled` for one
+ * that ended out of sight, and `handleVoicePersisted` for a call. A temporary
+ * chat marks nothing, since nothing of it is saved.
+ *
+ * **During a call,** the composer sends its text to the call, and everything
+ * that would write to the same chat at the same time is off, such as editing.
+ * Changing the model ends the call first, because a call is bound to its model.
+ * Changing the level doesn't.
+ *
+ * **The numbers in the header** depend on two settings of this browser. One is
+ * for how full the context is. The other is for the cost of replies and
+ * pictures, the turns, the speaking times and the cache. A third setting shows
+ * each reply's own numbers below it, and has nothing to do with the header. The
+ * cache's remaining time arrives as a duration, and is turned into a moment on
+ * this device's clock, counted from when the answer arrived, because the two
+ * clocks can differ.
+ */
 export function ChatArea({
   chatId,
   initialMessages,
@@ -274,7 +325,7 @@ export function ChatArea({
           : chatComposerDraftScope(chatId),
   );
   const [chatPersisted, setChatPersisted] = useState(!isNew);
-  const { data: chatUsage } = useChatUsage(
+  const { data: chatUsage, dataUpdatedAt: usageReceivedAt } = useChatUsage(
     chatId,
     sessionCostEnabled && chatPersisted && !temporary,
   );
@@ -326,6 +377,8 @@ export function ChatArea({
   );
 
   const temporaryRef = useRef(false);
+  /** Whether "Continue" was pressed and that request hasn't ended yet. */
+  const continuingRef = useRef(false);
   useEffect(() => {
     temporaryRef.current = temporary;
   }, [temporary]);
@@ -380,6 +433,16 @@ export function ChatArea({
         void qc.invalidateQueries({ queryKey: libraryKeys.all() });
       }
     },
+    // Called when a reply ends that this page followed, also when it failed or
+    // was stopped. A temporary chat refreshes nothing and stores no numbers.
+    // For a saved chat, the reply's numbers are stored in the browser. The
+    // files are always marked as out of date and the running mark is removed.
+    // The memories are marked only if the reply changed them with success, the
+    // scheduled tasks only if it changed one.
+    // After an error it ends there; `onError` also marks the list of running
+    // replies. Otherwise the chat list, the running replies, this chat's usage
+    // and the activity follow, and the person is alerted if the reply ran to
+    // its end.
     onFinish: ({ message, isError, isAbort }) => {
       setMessages((current) =>
         current.filter(
@@ -420,6 +483,14 @@ export function ChatArea({
       ]);
     },
   });
+  /**
+   * Does for a reply that ended out of sight, and was joined again, what
+   * `onFinish` does for the others.
+   *
+   * Nobody here knows what such a reply changed. So the files, the chat list,
+   * the running replies, this chat's usage, the activity and the scheduled
+   * tasks are always marked as out of date. The memories aren't.
+   */
   const handleGenerationSettled = useCallback(() => {
     setInferenceActivity(null);
     setContextStatus(null);
@@ -464,7 +535,22 @@ export function ChatArea({
   // already loading, so that load carries on to the end.
   const loadAllOlderMessagesRef = useRef(false);
   const [olderMessagesFailed, setOlderMessagesFailed] = useState(false);
-  /** Resolves with the complete list, so a caller can use it before the state settles. */
+  /**
+   * Loads earlier messages, one page or all of them.
+   *
+   * Only one load runs at a time. A request for everything that comes during a
+   * load for one page doesn't start a second one: it sets a flag that the
+   * running load checks after each page, so that load goes on to the end.
+   * Messages that are already known are left out, since a page can overlap with
+   * what has arrived meanwhile.
+   *
+   * A failure is noted and shown. The pages loaded before it stay.
+   *
+   * @param all - Whether to go on to the start of the chat, with larger pages.
+   * @returns The complete list, so that a caller can use it before the state
+   *   settles. Null when the messages asked for aren't all there: at the start
+   *   of the chat, during another load, or after a failure.
+   */
   const loadOlderPages = useCallback(
     async (all: boolean): Promise<UIMessage[] | null> => {
       if (all) loadAllOlderMessagesRef.current = true;
@@ -729,6 +815,14 @@ export function ChatArea({
     onFiles: (files) => composerRef.current?.addFiles(files),
   });
 
+  /**
+   * Stops the reply, and holds back the messages waiting behind it.
+   *
+   * The queue is paused first, or its next message would start a new reply at
+   * once. A message that is shown as sent but was never accepted goes back into
+   * the queue, and then there is nothing on the server to stop. If the request
+   * to stop fails, that is noted and shown, since the reply may then go on.
+   */
   function handleStop() {
     chatQueue.queue.pause();
     // Pausing puts an unsent draft back in the queue; the server has nothing
@@ -874,6 +968,32 @@ export function ChatArea({
       connections.some((connection) => connection.workspaces.length > 0),
   });
 
+  /**
+   * Continues the conversation with a coding agent: puts the messages up to one
+   * reply into the page that starts an agent session.
+   *
+   * While older messages are being loaded, it only asks the person to try
+   * again.
+   *
+   * It waits for the list of agents, from the cache if that is less than a
+   * minute old and otherwise from the server, because an empty cache must not
+   * look like having no agents. It proposes the folder that was used last.
+   *
+   * It loads the whole chat, not only the part on screen.
+   * `buildChatHandoffContext` then takes the messages up to and including the
+   * reply, and keeps the newest ones up to 100,000 characters. It says so if
+   * earlier ones were left out. If the newest message alone is too long, its
+   * start and its end are kept. Of each tool call only one line is passed, with
+   * its name and the beginning of its input, and no result. The text goes
+   * through session storage, under an id in the address, since it is far too
+   * long for the address itself. Each thing that can be missing has its own
+   * message; the session isn't created before the person sends something there.
+   *
+   * A text that doesn't fit into the session storage gives a message too, and
+   * the page stays.
+   *
+   * @param messageId - The reply to hand over up to, included.
+   */
   async function handleHandOff(messageId: string) {
     if (loadingOlderMessagesRef.current) {
       toast.error({
@@ -923,7 +1043,13 @@ export function ChatArea({
       ...(context.title ? { title: context.title } : {}),
     };
     const draftId = generateId();
-    window.sessionStorage.setItem(agentForkDraftKey(draftId), JSON.stringify(draft));
+    if (!keepDraft(agentForkDraftKey(draftId), JSON.stringify(draft))) {
+      toast.error({
+        title: t("chat.messages.handOffFailed"),
+        description: t("chat.messages.handOffTooLong"),
+      });
+      return;
+    }
     void navigate({
       to: "/agents/new",
       search: {
@@ -945,13 +1071,22 @@ export function ChatArea({
     void sendMessage(undefined, { body: requestBody({ type: "compact" }) });
   }
 
+  /**
+   * Lets the model go on with a reply that was cut off. A second press does
+   * nothing until the first has ended: `streaming` is only true after the next
+   * drawing, too late for a double click. The server refuses such a repeat too.
+   */
   function handleContinue(messageId: string) {
     if (streaming || !configured || messages.at(-1)?.id !== messageId) return;
+    if (continuingRef.current) return;
+    continuingRef.current = true;
     setInferenceActivity(null);
     setContextStatus(null);
     markGenerationStarted();
     void sendMessage(undefined, {
       body: requestBody({ type: "continue", targetAssistantMessageId: messageId }),
+    }).finally(() => {
+      continuingRef.current = false;
     });
   }
 
@@ -964,6 +1099,23 @@ export function ChatArea({
     reconnect();
   }
 
+  /**
+   * Sends one of the person's messages again, changed or not. The server
+   * replaces the message and removes everything after it.
+   *
+   * The id of the message before it goes along for a message that never reached
+   * the server, for example because the connection broke. There is nothing to
+   * replace then, and by this id the server can tell whether the message still
+   * belongs at the end of the chat, or whether the chat went on without it,
+   * which it refuses. Null means that it was the chat's first.
+   *
+   * It does nothing while a reply is running or during a call, because both
+   * write to the same chat, and nothing without a model to answer.
+   *
+   * @param messageId - The message to send again; it keeps its id.
+   * @param text - The new text.
+   * @param files - The attachments that it keeps.
+   */
   function handleEdit(messageId: string, text: string, files: FileUIPart[]) {
     if (streaming || !configured) return;
     setInferenceActivity(null);
@@ -1020,6 +1172,11 @@ export function ChatArea({
     [setMessages],
   );
 
+  /**
+   * Refreshes what a saved message of a call can have changed: the chat list,
+   * this chat's usage and the activity. A new chat counts as saved from the
+   * first one on.
+   */
   const handleVoicePersisted = useCallback(() => {
     setChatPersisted(true);
     markNewChatPersisted();
@@ -1030,7 +1187,26 @@ export function ChatArea({
     ]);
   }, [chatId, markNewChatPersisted, qc]);
 
+  /**
+   * Fetches the chat's usage again after a call has saved how long each side
+   * spoke, so that the times in the header follow a call that is still running.
+   */
+  const handleSpeakingSaved = useCallback(() => {
+    void qc.invalidateQueries({ queryKey: chatKeys.usage(chatId) });
+  }, [chatId, qc]);
+
   const [voiceEnding, setVoiceEnding] = useState(false);
+  /**
+   * Ends the call and gives the chat back to the text composer.
+   *
+   * `end` waits until the last reply is saved, so that typed messages can't
+   * meet a reply that is still being written. The call's bar disappears only
+   * after that. If it fails, the bar stays, the failure is noted and shown, and
+   * the person can try again. A second click meanwhile does nothing.
+   *
+   * @returns True once the call has ended, false after a failure, and undefined
+   *   when it is already being ended. Callers go on only after true.
+   */
   async function endVoice() {
     if (voiceEnding) return;
     setVoiceEnding(true);
@@ -1230,6 +1406,13 @@ export function ChatArea({
         contextUsage={contextUsage}
         sessionUsage={sessionCostEnabled ? chatUsage?.usage : undefined}
         imageUsage={sessionCostEnabled ? chatUsage?.images : undefined}
+        turnCosts={sessionCostEnabled ? chatUsage?.turns : undefined}
+        speaking={sessionCostEnabled ? chatUsage?.speaking : undefined}
+        cache={
+          sessionCostEnabled && chatUsage?.cache
+            ? cacheOnDevice(chatUsage.cache, usageReceivedAt)
+            : undefined
+        }
         showTempToggle={canToggleTemporary}
         temporary={temporary}
         onToggleTemporary={() => setTemporary((t) => !t)}
@@ -1328,9 +1511,11 @@ export function ChatArea({
                   modelConfigId={selectedId}
                   modelLabel={selectedModel.label}
                   webSearchEnabled={searchAvailable}
+                  openuiEnabled={openuiEnabled}
                   reasoningLevel={reasoningLevel}
                   onMessages={mergeVoiceMessages}
                   onPersisted={handleVoicePersisted}
+                  onSpeakingSaved={handleSpeakingSaved}
                 />
               )}
               {replyAlert.missed && !temporary && <AlertsIntro agents={isAdmin} />}

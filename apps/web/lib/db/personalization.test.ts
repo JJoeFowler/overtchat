@@ -22,6 +22,9 @@ raw.exec(`
     preferred_name TEXT,
     occupation TEXT,
     about TEXT,
+    minimum_reply_words INTEGER DEFAULT 200 NOT NULL,
+    image_max_side INTEGER DEFAULT 1536 NOT NULL,
+    send_full_images INTEGER DEFAULT false NOT NULL,
     created_at INTEGER NOT NULL DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)),
     updated_at INTEGER NOT NULL DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)),
     FOREIGN KEY (user_id) REFERENCES user(id) ON DELETE CASCADE
@@ -51,12 +54,20 @@ afterAll(() => {
 });
 
 describe("personalization persistence", () => {
+  /**
+   * Somebody who never saved these settings gets the defaults from the code,
+   * and somebody who did gets the database's. Both must be the same, so each
+   * number stands here.
+   */
   it("defaults to enabled with an empty profile", async () => {
     const personalization = {
       enabled: true,
       preferredName: null,
       occupation: null,
       about: null,
+      minimumReplyWords: 200,
+      imageMaxSide: 1_536,
+      sendFullImages: false,
     };
     await expect(service.getPersonalization("user-a")).resolves.toEqual(
       personalization,
@@ -67,6 +78,11 @@ describe("personalization persistence", () => {
     });
   });
 
+  /**
+   * The second save comes from an app that doesn't know the newer settings. If
+   * what it leaves out became a default again, saving a name on an old phone
+   * would undo what was set on the web page.
+   */
   it("upserts private profile fields", async () => {
     await expect(
       service.updatePersonalization("user-a", {
@@ -74,12 +90,32 @@ describe("personalization persistence", () => {
         preferredName: "Boomer",
         occupation: "Engineer",
         about: "Builds self-hosted software.",
+        minimumReplyWords: 500,
+        imageMaxSide: 1_024,
+        sendFullImages: true,
       }),
     ).resolves.toEqual({
       enabled: false,
       preferredName: "Boomer",
       occupation: "Engineer",
       about: "Builds self-hosted software.",
+      minimumReplyWords: 500,
+      imageMaxSide: 1_024,
+      sendFullImages: true,
+    });
+    // Act: an app from before these settings saves the profile without them.
+    await expect(
+      service.updatePersonalization("user-a", {
+        enabled: false,
+        preferredName: "Boomer",
+        occupation: "Engineer",
+        about: "Builds self-hosted software.",
+      }),
+    // Assert: the newer settings are as they were.
+    ).resolves.toMatchObject({
+      minimumReplyWords: 500,
+      imageMaxSide: 1_024,
+      sendFullImages: true,
     });
     await expect(service.getActivePersonalization("user-a")).resolves.toBeNull();
   });
@@ -151,6 +187,9 @@ describe("personalization persistence", () => {
       preferredName: "Boomer",
       occupation: "Engineer",
       about: "Builds self-hosted software.",
+      minimumReplyWords: 500,
+      imageMaxSide: 1_024,
+      sendFullImages: true,
     });
     expect(snapshot.contextUsage.bytes).toBeLessThanOrEqual(
       snapshot.contextUsage.limit,

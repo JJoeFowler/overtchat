@@ -11,6 +11,7 @@ import {
 } from "@/lib/db/modelConfigs";
 import { resolveModelCapabilities } from "@/lib/providers/server/model-catalog";
 import { estimateGenerationCost } from "@/lib/providers/server/model-cost";
+import { withoutLongOpenAICache } from "@/lib/providers/server/openai-long-cache";
 import { createConfiguredLanguageModel } from "@/lib/providers/server/registry";
 
 const TITLE_CONTEXT_CHAR_LIMIT = 2000;
@@ -124,7 +125,11 @@ async function generateChatTitle({
       headers: modelConfig.headers,
       chatId,
       model: modelConfig.model,
-      providerOptions: modelConfig.providerOptions,
+      // A title is asked for once, so keeping its prompt for 12 hours would
+      // only cost more.
+      providerOptions:
+        modelConfig.providerOptions &&
+        withoutLongOpenAICache(modelConfig.providerOptions),
       maxOutputTokens: resolveModelCapabilities(
         modelConfig.discoveredCapabilities,
         modelConfig.providerId,

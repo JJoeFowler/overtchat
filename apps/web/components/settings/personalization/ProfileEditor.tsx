@@ -11,6 +11,9 @@ import { toast } from "@/components/ui/toast";
 import { getErrorMessage } from "@/lib/errors";
 import {
   ABOUT_MAX_LENGTH,
+  IMAGE_MAX_SIDE_LIMIT,
+  IMAGE_MAX_SIDE_MINIMUM,
+  MINIMUM_REPLY_WORDS_LIMIT,
   OCCUPATION_MAX_LENGTH,
   PREFERRED_NAME_MAX_LENGTH,
   type Personalization,
@@ -51,12 +54,24 @@ export function ProfileEditor({
   );
   const [occupation, setOccupation] = useState(personalization.occupation ?? "");
   const [about, setAbout] = useState(personalization.about ?? "");
+  const [minimumReplyWords, setMinimumReplyWords] = useState(
+    String(personalization.minimumReplyWords),
+  );
+  const [imageMaxSide, setImageMaxSide] = useState(
+    String(personalization.imageMaxSide),
+  );
+  const [sendFullImages, setSendFullImages] = useState(
+    personalization.sendFullImages,
+  );
   const [error, setError] = useState("");
   const changed =
     enabled !== personalization.enabled ||
     preferredName.trim() !== (personalization.preferredName ?? "") ||
     occupation.trim() !== (personalization.occupation ?? "") ||
-    about.trim() !== (personalization.about ?? "");
+    about.trim() !== (personalization.about ?? "") ||
+    Number(minimumReplyWords) !== personalization.minimumReplyWords ||
+    Number(imageMaxSide) !== personalization.imageMaxSide ||
+    sendFullImages !== personalization.sendFullImages;
 
   /**
    * Saves all fields. A failure is noted without what they contain, and shown
@@ -71,6 +86,9 @@ export function ProfileEditor({
         preferredName,
         occupation,
         about,
+        minimumReplyWords: Number(minimumReplyWords),
+        imageMaxSide: Number(imageMaxSide),
+        sendFullImages,
       });
       toast.success({ title: t("personalization.profile.savedToast") });
     } catch (cause) {
@@ -134,6 +152,54 @@ export function ProfileEditor({
             onChange={(event) => setAbout(event.target.value)}
             placeholder={t("personalization.profile.optionalPlaceholder")}
             className="min-h-28"
+          />
+        </SettingsRow>
+        <SettingsRow
+          title={t("personalization.profile.minimumReplyWords.title")}
+          description={t("personalization.profile.minimumReplyWords.description")}
+          htmlFor="minimum-reply-words"
+        >
+          <Input
+            id="minimum-reply-words"
+            type="number"
+            inputMode="numeric"
+            required
+            min={0}
+            max={MINIMUM_REPLY_WORDS_LIMIT}
+            step={1}
+            value={minimumReplyWords}
+            onChange={(event) => setMinimumReplyWords(event.target.value)}
+          />
+        </SettingsRow>
+        <SettingsRow
+          title={t("personalization.profile.imageMaxSide.title")}
+          description={t("personalization.profile.imageMaxSide.description")}
+          htmlFor="image-max-side"
+        >
+          <Input
+            id="image-max-side"
+            type="number"
+            inputMode="numeric"
+            required
+            min={IMAGE_MAX_SIDE_MINIMUM}
+            max={IMAGE_MAX_SIDE_LIMIT}
+            step={1}
+            value={imageMaxSide}
+            onChange={(event) => setImageMaxSide(event.target.value)}
+          />
+        </SettingsRow>
+        <SettingsRow
+          title={t("personalization.profile.sendFullImages.title")}
+          description={t("personalization.profile.sendFullImages.description")}
+          htmlFor="send-full-images"
+          align="center"
+          controlAlign="end"
+          layout="toggle"
+        >
+          <Switch
+            id="send-full-images"
+            checked={sendFullImages}
+            onCheckedChange={setSendFullImages}
           />
         </SettingsRow>
       </SettingsSection>

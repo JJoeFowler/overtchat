@@ -26,6 +26,13 @@ export const settings: Translation["settings"] = {
         description: "在对话顶栏显示本次会话的费用。",
         toggle: "显示会话费用",
       },
+      costLimit: {
+        off: "关闭",
+        averageTitle: "每轮平均费用提醒",
+        averageDescription: "上限以美分为单位，例如 1.5。超过后费用会变色。留空则不提醒。",
+        riseTitle: "每轮费用上升提醒",
+        riseDescription: "上限以美分为单位。将最近 10 轮与之前 10 轮比较。留空则不提醒。",
+      },
     },
   },
   appearance: {

@@ -24,6 +24,21 @@ export const personalization = {
       title: "Mehr über dich",
       description: "Interessen, Werte oder Vorlieben, die berücksichtigt werden sollen.",
     },
+    minimumReplyWords: {
+      title: "Mindestlänge der Antworten",
+      description:
+        "Etwa so viele Wörter sollte eine Antwort mindestens haben, wenn es genug zu sagen gibt. Das gilt auch für gesprochene Antworten. Mit 0 entscheidet das Modell.",
+    },
+    imageMaxSide: {
+      title: "Größenlimit für Fotos",
+      description:
+        "Längste Seite in Pixeln der Kopie eines Fotos, die das Modell bekommt. Größere Fotos werden darauf verkleinert, das kostet weniger, und das Original bleibt erhalten. Gilt für Fotos, die du ab jetzt hinzufügst.",
+    },
+    sendFullImages: {
+      title: "Fotos in voller Größe senden",
+      description:
+        "Für winzige Details. Ein Handyfoto kann dann ein Vielfaches kosten.",
+    },
     optionalPlaceholder: "Optional",
     savedToast: "Personalisierung gespeichert",
     saveError: "Personalisierung konnte nicht gespeichert werden.",

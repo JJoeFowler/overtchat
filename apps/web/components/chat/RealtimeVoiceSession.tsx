@@ -40,9 +40,11 @@ interface Props {
   modelConfigId: string;
   modelLabel: string;
   webSearchEnabled: boolean;
+  openuiEnabled: boolean;
   reasoningLevel: ChatReasoningLevel;
   onMessages: (messages: UIMessage[]) => void;
   onPersisted: () => void;
+  onSpeakingSaved: () => void;
 }
 
 function friendlyError(error: unknown): string {
@@ -74,17 +76,21 @@ export const RealtimeVoiceSession = forwardRef<
     modelConfigId,
     modelLabel,
     webSearchEnabled,
+    openuiEnabled,
     reasoningLevel,
     onMessages,
     onPersisted,
+    onSpeakingSaved,
   },
   ref,
 ) {
   const { t } = useTranslation();
   const clientRef = useRef<OvertChatVoiceClient | null>(null);
   const cleanupRef = useRef<Promise<void>>(Promise.resolve());
-  const callbacksRef = useRef({ onMessages, onPersisted });
-  useEffect(() => { callbacksRef.current = { onMessages, onPersisted }; }, [onMessages, onPersisted]);
+  const callbacksRef = useRef({ onMessages, onPersisted, onSpeakingSaved });
+  useEffect(() => {
+    callbacksRef.current = { onMessages, onPersisted, onSpeakingSaved };
+  }, [onMessages, onPersisted, onSpeakingSaved]);
   const endRef = useRef<() => Promise<void>>(async () => {});
   const [status, setStatus] = useState<VoiceClientStatus>("connecting");
   const [inputLevel, setInputLevel] = useState(0);
@@ -177,7 +183,7 @@ export const RealtimeVoiceSession = forwardRef<
         setTurnWarning(null);
         const response = await fetch(apiUrl("/api/voice/session"), {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ chatId, projectId, modelConfigId, webSearchEnabled, reasoningLevel,
+          body: JSON.stringify({ chatId, projectId, modelConfigId, webSearchEnabled, openuiEnabled, reasoningLevel,
             timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
         });
         const body = await response.json();
@@ -212,7 +218,7 @@ export const RealtimeVoiceSession = forwardRef<
                 if (event.type === "message") {
                   callbacksRef.current.onMessages([event.message]);
                   if (event.message.role === "user") {
-                    client?.setActiveTurn(event.message.id);
+                    client?.setActiveTurn(event.message.id, voice.textOf(event.message));
                     callbacksRef.current.onPersisted();
                   }
                 } else if (event.type === "settled") {
@@ -240,6 +246,8 @@ export const RealtimeVoiceSession = forwardRef<
             void release().catch(() => {});
           },
           onWarning: (message) => active() && setTurnWarning(message),
+          // Also after the call has ended, when its last seconds are saved.
+          onSpeakingSaved: () => callbacksRef.current.onSpeakingSaved(),
         });
         clientRef.current = client;
         await client.connect();
@@ -267,7 +275,7 @@ export const RealtimeVoiceSession = forwardRef<
         await release();
       }).catch(() => {});
     };
-  }, [chatId, modelConfigId, projectId, webSearchEnabled, reasoningLevel]);
+  }, [chatId, modelConfigId, projectId, webSearchEnabled, openuiEnabled, reasoningLevel]);
 
   const connected = status !== "connecting" && status !== "closed" && !error;
   const label = t(VOICE_STATUS_KEYS[status] ?? "chat.voice.status.listening");

@@ -165,7 +165,8 @@ vi.mock("@/lib/scheduled-tasks/tools", () => ({
   SCHEDULED_TASKS_SKILL_DESCRIPTION: "Schedule a prompt to run by itself.",
   scheduledTasksPrompt: mocks.scheduledTasksPrompt,
 }));
-vi.mock("@/lib/chat/current-date", () => ({
+vi.mock("@/lib/chat/current-date", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/chat/current-date")>()),
   currentDateSystemPrompt: mocks.currentDateSystemPrompt,
 }));
 vi.mock("@/lib/auth/server", () => ({
@@ -259,6 +260,7 @@ vi.mock("@/lib/streams/http", async (importOriginal) => ({
 }));
 
 import { ProviderConfigurationError } from "@/lib/providers/server/errors";
+import { replyLengthSystemPrompt } from "@/lib/personalization/prompt";
 import { POST } from "./route";
 import { runChat } from "@/lib/chat/run";
 import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
@@ -1961,6 +1963,7 @@ describe("chat route setup boundary", () => {
     expect(automatic.instructions).toEqual(forced.instructions);
     expect(mocks.currentDateSystemPrompt).toHaveBeenCalledWith(
       parsedRequest.timeZone,
+      expect.any(Date),
     );
     expect(mocks.toUIMessageStream.mock.calls[0][0].tools).toBe(
       mocks.chatTools,
@@ -2421,6 +2424,7 @@ describe("chat route setup boundary", () => {
         preferredName: "Boomer",
         occupation: "Engineer",
         about: null,
+        minimumReplyWords: 350,
       },
       memories: [
         {
@@ -2443,6 +2447,7 @@ describe("chat route setup boundary", () => {
           role: "system",
           content: [
             "# User profile\nPreferred name: Boomer\nOccupation: Engineer",
+            replyLengthSystemPrompt(350),
             "# Existing memory about the user\n- `response_style`: Prefer concise answers.",
             mocks.currentDatePrompt,
           ].join("\n\n"),
@@ -2450,6 +2455,43 @@ describe("chat route setup boundary", () => {
       }),
     );
     expect(mocks.createMemoryTools).toHaveBeenCalledWith("user");
+  });
+
+  it("keeps the start of the prompt when the reply length changes during a chat", async () => {
+    mocks.parseChatRequest.mockResolvedValue({
+      ...parsedRequest,
+      webSearchEnabled: false,
+    });
+    const history = [
+      {
+        id: "earlier",
+        role: "user" as const,
+        parts: [{ type: "text" as const, text: "Earlier" }],
+        metadata: { minimumReplyWords: 200 },
+      },
+    ];
+    mocks.getChat.mockResolvedValue(existingChat());
+    mocks.getMessages.mockResolvedValue(history);
+    mocks.inlineUploads.mockImplementation(async (sent) => sent);
+    mocks.getActivePersonalization.mockResolvedValue({
+      personalization: {
+        enabled: true,
+        preferredName: null,
+        occupation: null,
+        about: null,
+        minimumReplyWords: 50,
+      },
+      memories: [],
+    });
+
+    await POST(request());
+
+    const system = content(mocks.agentSettings[0]);
+    expect(system).toContain("at least 200 words");
+    expect(system).not.toContain("at least 50 words");
+    const [earlier, latest] = replayed();
+    expect(textsOf(earlier)).toEqual(["Earlier"]);
+    expect(textsOf(latest).join()).toContain("at least 50 words");
   });
 
   it("omits empty personalization context while leaving memory tools available", async () => {
@@ -2463,6 +2505,7 @@ describe("chat route setup boundary", () => {
         preferredName: null,
         occupation: null,
         about: null,
+        minimumReplyWords: 0,
       },
       memories: [],
     });
@@ -3081,11 +3124,66 @@ describe("chat route setup boundary", () => {
     expect(voice.toolOrder).toEqual(text.toolOrder);
     expect(voice.providerOptions).toEqual(text.providerOptions);
     expect(mocks.commitChatTurn).toHaveBeenLastCalledWith(expect.objectContaining({
-      userMessage: { id: "user-message", parts: messages[0].parts, metadata: { responseStyle: "voice-v1" } },
+      userMessage: { id: "user-message", parts: messages[0].parts, metadata: { responseStyle: "voice-v2" } },
     }));
     const voiceInput = mocks.convertToModelMessages.mock.calls.at(-1)?.[0];
     expect(JSON.stringify(voiceInput)).toContain("For this response only");
     expect(JSON.stringify(mocks.convertToModelMessages.mock.calls[0][0])).not.toContain("For this response only");
+  });
+
+  // OpenAI charges again for everything after the first difference from the
+  // previous request, and tools and instructions come before the messages.
+  it("starts OpenAI voice and text turns alike, and forbids what needs a screen", async () => {
+    const everything = {
+      ...parsedRequest,
+      openuiSupported: true,
+      documentsSupported: true,
+      codeExecutionSupported: true,
+      gmailComposeSupported: true,
+      scheduledTasksSupported: true,
+    };
+    mocks.getModelConfig.mockResolvedValue({
+      ...modelConfig, providerId: "openai", baseUrl: "https://api.openai.com/v1",
+    });
+    mocks.getSandboxStatus.mockResolvedValue({
+      state: "available",
+      info: {
+        tier: "slim", version: "0.1.0", packages: {}, tools: [], skills: [],
+        limits: {
+          timeout_seconds: 60, max_timeout_seconds: 300, max_input_bytes: 1,
+          max_output_files: 1, max_output_bytes: 1,
+        },
+      },
+    });
+    mocks.parseChatRequest.mockResolvedValue(everything);
+    await POST(request());
+    mocks.parseChatRequest.mockResolvedValue({ ...everything, responseStyle: "voice" });
+    await POST(request());
+
+    const [text, voice] = mocks.agentSettings;
+    expect(voice.instructions).toEqual(text.instructions);
+    expect(Object.keys(voice.tools as object)).toEqual(Object.keys(text.tools as object));
+    expect(voice.toolOrder).toEqual(text.toolOrder);
+    expect(text.toolOrder).toEqual(
+      expect.arrayContaining(["create_document", "run_python", "present_openui"]),
+    );
+
+    const allowed = (settings: Record<string, unknown>) =>
+      (settings.providerOptions as { openai?: { allowedTools?: { toolNames: string[] } } })
+        ?.openai?.allowedTools?.toolNames;
+    expect(allowed(text)).toBeUndefined();
+    expect(allowed(voice)).toContain("web_search");
+    for (const name of ["create_document", "update_document", "read_document", "run_python", "present_openui"]) {
+      expect(allowed(voice)).not.toContain(name);
+    }
+
+    // A gateway that imitates OpenAI may not know how to forbid a tool.
+    mocks.getModelConfig.mockResolvedValue({ ...modelConfig, providerId: "openai" });
+    await POST(request());
+    const gateway = mocks.agentSettings[2];
+    expect(allowed(gateway)).toBeUndefined();
+    expect(gateway.toolOrder).toContain("web_search");
+    expect(gateway.toolOrder).not.toContain("create_document");
   });
 
   it("keeps prompt content and persisted UI messages unchanged", async () => {

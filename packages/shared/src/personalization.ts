@@ -5,12 +5,22 @@ export const MEMORY_KEY_MAX_LENGTH = 64;
 export const MEMORY_VALUE_MAX_LENGTH = 500;
 export const PERSONALIZATION_CONTEXT_BYTE_LIMIT = 4_096;
 export const MEMORY_ENTRY_LIMIT = 50;
+export const DEFAULT_MINIMUM_REPLY_WORDS = 200;
+export const MINIMUM_REPLY_WORDS_LIMIT = 2_000;
+/** Longest side, in pixels, of the photos a model gets. */
+export const DEFAULT_IMAGE_MAX_SIDE = 1_536;
+export const IMAGE_MAX_SIDE_MINIMUM = 256;
+export const IMAGE_MAX_SIDE_LIMIT = 8_192;
 
 export type PersonalizationInput = {
   enabled: boolean;
   preferredName: string | null;
   occupation: string | null;
   about: string | null;
+  /** Left out by clients that do not know the setting, which keeps it. */
+  minimumReplyWords?: number;
+  imageMaxSide?: number;
+  sendFullImages?: boolean;
 };
 
 export type MemoryInput = {
@@ -23,6 +33,12 @@ export type Personalization = {
   preferredName: string | null;
   occupation: string | null;
   about: string | null;
+  /** Zero asks for no particular length. */
+  minimumReplyWords: number;
+  /** Longest side, in pixels, of the photos a model gets. */
+  imageMaxSide: number;
+  /** Sends photos as they are, whatever `imageMaxSide` says. */
+  sendFullImages: boolean;
 };
 
 export type Memory = {

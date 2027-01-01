@@ -25,6 +25,21 @@ export const personalization: Translation["personalization"] = {
       title: "その他の情報",
       description: "興味・価値観・考慮してほしい好みなど。",
     },
+    minimumReplyWords: {
+      title: "返信の最小の長さ",
+      description:
+        "話すことが十分にある場合に、返信に含めるおおよその最小単語数です。音声での返信にも適用されます。0にするとモデルに任せます。",
+    },
+    imageMaxSide: {
+      title: "写真のサイズ上限",
+      description:
+        "モデルに送る写真のコピーの長辺（ピクセル）です。これより大きい写真は縮小されて費用が下がり、元の写真は残ります。今後追加する写真に適用されます。",
+    },
+    sendFullImages: {
+      title: "写真を元のサイズで送る",
+      description:
+        "ごく細かい部分を見せたいときに使います。スマートフォンの写真では費用が数倍になることがあります。",
+    },
     optionalPlaceholder: "任意",
     savedToast: "パーソナライズを保存しました",
     saveError: "パーソナライズの保存に失敗しました。",

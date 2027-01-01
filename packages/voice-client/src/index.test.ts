@@ -49,6 +49,39 @@ describe("voice failures", () => {
   });
 });
 
+describe("speaking times", () => {
+  it("sends the call's totals with each message, and again until one arrives", async () => {
+    const request = vi.fn(async (_path: string, _init: RequestInit) =>
+      new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", request);
+    const onSpeakingSaved = vi.fn();
+    const voice = client() as unknown as {
+      callbacks: VoiceClientCallbacks;
+      setActiveTurn(id: string | null): void;
+      onTransportEvent(event: Record<string, unknown>): void;
+      close(): Promise<void>;
+    };
+    voice.callbacks = { ...callbacks, onSpeakingSaved };
+    voice.onTransportEvent({ type: "input_audio_buffer.speech_started", audio_start_ms: 2_000 });
+    voice.onTransportEvent({ type: "input_audio_buffer.speech_stopped", audio_end_ms: 9_500 });
+    voice.setActiveTurn("voice:session:one");
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+    expect(onSpeakingSaved).not.toHaveBeenCalled();
+
+    request.mockResolvedValue(new Response(null, { status: 204 }));
+    await voice.close();
+    await vi.waitFor(() => expect(onSpeakingSaved).toHaveBeenCalledOnce());
+    const [path, init] = request.mock.lastCall!;
+    expect(path).toBe("/api/voice/speaking");
+    expect(init.headers).toMatchObject({ "X-OvertChat-Voice-Ticket": "ticket" });
+    expect(JSON.parse(init.body as string)).toEqual({
+      userMs: 6_900, assistantMs: 0,
+      turns: [{ id: "voice:session:one", userMs: 6_900, assistantMs: 0 }],
+    });
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("text interrupts voice", () => {
   function connected() {
     const voice = client() as unknown as {
