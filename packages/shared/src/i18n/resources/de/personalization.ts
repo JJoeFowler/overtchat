@@ -29,6 +29,11 @@ export const personalization = {
       description:
         "Etwa so viele Wörter sollte eine Antwort mindestens haben, wenn es genug zu sagen gibt. Das gilt auch für gesprochene Antworten. Mit 0 entscheidet das Modell.",
     },
+    memoryLimit: {
+      title: "Größe des Gedächtnisses",
+      description:
+        "Wie viel Platz dein Profil und die Erinnerungen zusammen haben, in Zeichen (etwa 6 pro Wort). Alles davon wird mit jeder Nachricht gesendet, daher kostet ein größeres Gedächtnis jedes Mal etwas mehr.",
+    },
     imageMaxSide: {
       title: "Größenlimit für Fotos",
       description:

@@ -71,6 +71,13 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+/**
+ * Draws the menu for a saved chat on a server that knows everything, with
+ * nothing locked. A second call in the same test changes the props of the menu
+ * that is already there, without starting it anew.
+ *
+ * @param props - What differs from that chat.
+ */
 async function render(props: Partial<React.ComponentProps<typeof ChatHeaderMenu>> = {}) {
   await act(async () => root.render(
     <I18nextProvider i18n={i18n}>
@@ -79,6 +86,7 @@ async function render(props: Partial<React.ComponentProps<typeof ChatHeaderMenu>
         pinned={false}
         pinPending={false}
         pinningSupported
+        copyable
         disabled={false}
         disabledActions={[]}
         onSelect={onSelect}
@@ -104,6 +112,7 @@ it("opens the shared chat menu with Share and forwards the choice", async () => 
   await act(async () => button("Chat actions")!.click());
   await render();
   expect(container.textContent).toContain("Weekend plans");
+  expect(button("Copy chat")).not.toBeNull();
   await act(async () => button("Share")!.click());
   expect(onSelect).toHaveBeenCalledExactlyOnceWith("share");
 });

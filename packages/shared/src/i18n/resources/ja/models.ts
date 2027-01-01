@@ -294,6 +294,19 @@ export const models: Translation["models"] = {
     reservedExtraParam: "{{key}} は追加画像パラメーターに設定できません。",
     extraParamsTooLarge: "追加画像パラメーターは16 KiB以下である必要があります。",
   },
+  builtInPrompts: {
+    title: "アプリ自身の指示",
+    description:
+      "アプリは必要に応じて、これらをシステムプロンプトに追加します。このモデル用に書き換えるか、空にすると何も送りません。プロフィール、メモリ、希望する返信の長さ、プロジェクト、スキル、日付も追加されます。",
+    reset: "アプリの文章を使う",
+    parts: {
+      voice: "音声での返信",
+      webSearch: "ウェブ検索",
+      documents: "ドキュメント",
+      codeExecution: "コードの実行",
+      images: "画像の作成",
+    },
+  },
   advanced: {
     title: "詳細設定",
     description: "このモデルの任意のプロンプトおよびプロバイダー固有の動作設定。",

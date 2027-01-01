@@ -5,6 +5,7 @@
 
 import "server-only";
 import { and, eq, gt } from "drizzle-orm";
+import type { ChatReasoningLevel } from "@overtchat/shared";
 import { db } from "./client";
 import { chatGenerations, chats, session, user, voiceSessions } from "./schema";
 import * as cancellation from "@/lib/streams/cancel-registry";
@@ -21,7 +22,8 @@ const LEASE_MS = 90_000;
  * a new one is stored only with its first message. Everything happens in one
  * transaction, so of two calls that start at once only one gets the chat.
  *
- * A chat has one row, which a new call takes over.
+ * A chat has one row, which a new call takes over. The level of thinking in it
+ * is cleared, or it would carry over from the call before.
  *
  * @param chatId - The chat to talk in.
  * @param userId - The person who calls.
@@ -36,7 +38,7 @@ export function claimVoiceSession(chatId: string, userId: string, authSessionId:
     if (existing && existing.expiresAt.getTime() > Date.now()) return null;
     const id = crypto.randomUUID();
     tx.insert(voiceSessions).values({ chatId, id, userId, authSessionId, expiresAt: new Date(Date.now() + LEASE_MS) })
-      .onConflictDoUpdate({ target: voiceSessions.chatId, set: { id, userId, authSessionId, expiresAt: new Date(Date.now() + LEASE_MS) } }).run();
+      .onConflictDoUpdate({ target: voiceSessions.chatId, set: { id, userId, authSessionId, expiresAt: new Date(Date.now() + LEASE_MS), reasoningLevel: null } }).run();
     return id;
   });
 }
@@ -77,16 +79,19 @@ export function releaseLostVoiceSession(
  * @param id - The call's session id.
  * @param chatId - The chat it belongs to.
  * @param userId - The person it belongs to.
- * @returns The person's id and role, or null when the call is over.
+ * @returns The person's id and role, and the level of thinking that was chosen
+ *   during the call, or null for that if none was; or null when the call is
+ *   over.
  */
 export function getVoicePrincipal(id: string, chatId: string, userId: string) {
-  const row = db.select({ id: user.id, role: user.role, banned: user.banned, banExpires: user.banExpires })
+  const row = db.select({ id: user.id, role: user.role, banned: user.banned, banExpires: user.banExpires,
+    reasoningLevel: voiceSessions.reasoningLevel })
     .from(voiceSessions).innerJoin(session, eq(voiceSessions.authSessionId, session.id))
     .innerJoin(user, eq(voiceSessions.userId, user.id))
     .where(and(eq(voiceSessions.id, id), eq(voiceSessions.chatId, chatId), eq(voiceSessions.userId, userId),
       gt(voiceSessions.expiresAt, new Date()), gt(session.expiresAt, new Date()))).get();
   if (!row || (row.banned && (!row.banExpires || row.banExpires.getTime() > Date.now()))) return null;
-  return { id: row.id, role: row.role };
+  return { id: row.id, role: row.role, reasoningLevel: row.reasoningLevel };
 }
 
 /**
@@ -115,6 +120,20 @@ export function whyVoiceSessionEnded(id: string, chatId: string, expiresAt: numb
   const login = db.select().from(session).where(eq(session.id, lease.authSessionId)).get();
   if (!login || login.expiresAt.getTime() <= now) return "the sign-in ended";
   return getVoicePrincipal(id, chatId, lease.userId) ? null : "the account may no longer call";
+}
+
+/**
+ * Stores a new level of thinking for a call. From the next turn on, the call
+ * thinks at this level.
+ *
+ * The caller has checked that the call is theirs. For a call that has ended, it
+ * has no effect.
+ *
+ * @param id - The call's session id.
+ * @param reasoningLevel - The new level.
+ */
+export function setVoiceReasoningLevel(id: string, reasoningLevel: ChatReasoningLevel): void {
+  db.update(voiceSessions).set({ reasoningLevel }).where(eq(voiceSessions.id, id)).run();
 }
 
 export function renewVoiceSession(id: string): void {

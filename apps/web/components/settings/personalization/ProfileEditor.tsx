@@ -13,6 +13,8 @@ import {
   ABOUT_MAX_LENGTH,
   IMAGE_MAX_SIDE_LIMIT,
   IMAGE_MAX_SIDE_MINIMUM,
+  MEMORY_LIMIT_MAXIMUM,
+  MEMORY_LIMIT_MINIMUM,
   MINIMUM_REPLY_WORDS_LIMIT,
   OCCUPATION_MAX_LENGTH,
   PREFERRED_NAME_MAX_LENGTH,
@@ -60,6 +62,9 @@ export function ProfileEditor({
   const [imageMaxSide, setImageMaxSide] = useState(
     String(personalization.imageMaxSide),
   );
+  const [memoryLimit, setMemoryLimit] = useState(
+    String(personalization.memoryLimit),
+  );
   const [sendFullImages, setSendFullImages] = useState(
     personalization.sendFullImages,
   );
@@ -71,6 +76,7 @@ export function ProfileEditor({
     about.trim() !== (personalization.about ?? "") ||
     Number(minimumReplyWords) !== personalization.minimumReplyWords ||
     Number(imageMaxSide) !== personalization.imageMaxSide ||
+    Number(memoryLimit) !== personalization.memoryLimit ||
     sendFullImages !== personalization.sendFullImages;
 
   /**
@@ -88,6 +94,7 @@ export function ProfileEditor({
         about,
         minimumReplyWords: Number(minimumReplyWords),
         imageMaxSide: Number(imageMaxSide),
+        memoryLimit: Number(memoryLimit),
         sendFullImages,
       });
       toast.success({ title: t("personalization.profile.savedToast") });
@@ -169,6 +176,23 @@ export function ProfileEditor({
             step={1}
             value={minimumReplyWords}
             onChange={(event) => setMinimumReplyWords(event.target.value)}
+          />
+        </SettingsRow>
+        <SettingsRow
+          title={t("personalization.profile.memoryLimit.title")}
+          description={t("personalization.profile.memoryLimit.description")}
+          htmlFor="memory-limit"
+        >
+          <Input
+            id="memory-limit"
+            type="number"
+            inputMode="numeric"
+            required
+            min={MEMORY_LIMIT_MINIMUM}
+            max={MEMORY_LIMIT_MAXIMUM}
+            step={1}
+            value={memoryLimit}
+            onChange={(event) => setMemoryLimit(event.target.value)}
           />
         </SettingsRow>
         <SettingsRow

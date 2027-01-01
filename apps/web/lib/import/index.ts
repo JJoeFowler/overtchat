@@ -13,6 +13,7 @@ import {
   userPersonalization,
 } from "@/lib/db/schema";
 import {
+  DEFAULT_MEMORY_LIMIT,
   MemoryInputSchema,
   PersonalizationInputSchema,
   type MemoryInput,
@@ -204,6 +205,7 @@ function writeNativePersonalization(
       preferredName: userPersonalization.preferredName,
       occupation: userPersonalization.occupation,
       about: userPersonalization.about,
+      memoryLimit: userPersonalization.memoryLimit,
     })
     .from(userPersonalization)
     .where(eq(userPersonalization.userId, userId))
@@ -218,8 +220,19 @@ function writeNativePersonalization(
       occupation: null,
       about: null,
     };
+  // Both sets of memories have to fit, so the larger size wins.
+  const memoryLimit = Math.max(
+    imported.personalization?.memoryLimit ?? DEFAULT_MEMORY_LIMIT,
+    storedPersonalization?.memoryLimit ?? DEFAULT_MEMORY_LIMIT,
+  );
   try {
-    assertPersonalizationCapacity(personalization, [...merged.values()]);
+    assertPersonalizationCapacity(
+      {
+        ...personalization,
+        memoryLimit,
+      },
+      [...merged.values()],
+    );
   } catch (error) {
     if (error instanceof MemoryCapacityError) {
       throw new ImportError(error.message);
@@ -229,10 +242,10 @@ function writeNativePersonalization(
 
   if (imported.personalization) {
     tx.insert(userPersonalization)
-      .values({ userId, ...imported.personalization })
+      .values({ userId, ...imported.personalization, memoryLimit })
       .onConflictDoUpdate({
         target: userPersonalization.userId,
-        set: { ...imported.personalization, updatedAt: new Date() },
+        set: { ...imported.personalization, memoryLimit, updatedAt: new Date() },
       })
       .run();
   }

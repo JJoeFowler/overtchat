@@ -166,6 +166,7 @@ vi.mock("@/lib/scheduled-tasks/tools", () => ({
   scheduledTasksPrompt: mocks.scheduledTasksPrompt,
 }));
 vi.mock("@/lib/chat/current-date", async (importOriginal) => ({
+  // Only the date itself is fixed. The rest of the module works as in the app.
   ...(await importOriginal<typeof import("@/lib/chat/current-date")>()),
   currentDateSystemPrompt: mocks.currentDateSystemPrompt,
 }));
@@ -460,6 +461,11 @@ describe("chat route setup boundary", () => {
     );
   });
 
+  /**
+   * A model that can't be set up is refused with its reason before anything is
+   * stored. An administrator who hears of it later must find it in the log as
+   * well.
+   */
   it("returns a configuration error without mutating chat", async () => {
     const consoleSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     mocks.createConfiguredLanguageModel.mockImplementation(() => {
@@ -527,6 +533,11 @@ describe("chat route setup boundary", () => {
     consoleSpy.mockRestore();
   });
 
+  /**
+   * If the tools can't be prepared, the chat must stay as it was. The log gets
+   * only the kind of the error, since its message could repeat private
+   * settings.
+   */
   it("does not mutate chat when MCP preparation fails", async () => {
     const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.listChatMcpServers.mockResolvedValue([{ id: "reference" }]);
@@ -845,6 +856,40 @@ describe("chat route setup boundary", () => {
     expect(mocks.commitChatTurn).not.toHaveBeenCalled();
   });
 
+  /**
+   * A client whose first message was lost on the way sends it again as an edit,
+   * and the server has never heard of the message. It must become the start of
+   * the chat, but only when the client says that nothing came before it
+   * (`null`). Otherwise the client believes in a chat that isn't there, and a
+   * new one would hide the lost messages.
+   */
+  it("starts the chat with a first message that is sent again because it never arrived", async () => {
+    // Arrange: a message that the server doesn't know, sent the way a client
+    // repeats one, with a changing claim about what came before it.
+    const lost = { ...messages[0], id: "never-arrived" };
+    // Sends the lost message once more.
+    const again = (previousMessageId?: string | null) => {
+      mocks.parseChatRequest.mockResolvedValue({
+        ...parsedRequest,
+        messages: [lost],
+        action: { type: "edit", targetUserMessageId: "never-arrived", previousMessageId },
+      });
+      return POST(request());
+    };
+
+    // Act and Assert: without the claim, as from older clients, and with a
+    // wrong one, nothing is written.
+    expect((await again()).status).toBe(409);
+    expect((await again("something-else")).status).toBe(409);
+    expect(mocks.commitChatTurn).not.toHaveBeenCalled();
+
+    // Act and Assert: with `null` it is saved, exactly once.
+    expect((await again(null)).status).toBe(200);
+    expect(mocks.commitChatTurn).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ userMessage: expect.objectContaining({ id: "never-arrived" }) }),
+    );
+  });
+
   it("prepares an edit before atomically truncating and replacing it", async () => {
     const events: string[] = [];
     const editedMessage = {
@@ -932,6 +977,11 @@ describe("chat route setup boundary", () => {
     consoleSpy.mockRestore();
   });
 
+  /**
+   * The chat was already claimed for the reply, so a failure now has to free
+   * it, or the person couldn't send anything more. The chat keeps the message,
+   * and the log only the kind of the error.
+   */
   it("cleans the controller and active claim when stream setup throws", async () => {
     const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.agentStream.mockRejectedValue(new Error("stream setup failed"));
@@ -951,24 +1001,38 @@ describe("chat route setup boundary", () => {
     expect(JSON.stringify(notes)).not.toContain("stream setup failed");
   });
 
+  /**
+   * When the database fails, the chat can't show what happened, so the log is
+   * the only trace. Each of the three steps has to be noted apart, and none may
+   * stop the ones after it. A database's own words are kept because they are
+   * fixed; those of other errors aren't, as they could repeat the reply.
+   */
   it("notes a reply that could not be saved, and a failure that could not be recorded", async () => {
+    // Arrange: a finished reply whose saving fails, and then its clean-up too.
+    // The first error contains the reply's text on purpose.
     const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     await POST(request());
     mocks.completeChatStream.mockImplementationOnce(() => { throw new Error("saving Done failed"); });
     mocks.clearActiveStreamId.mockImplementationOnce(() => { throw new Error("database is locked"); });
     const onEnd = mocks.uiStreamOptions?.onEnd as (event: unknown) => Promise<void>;
+    // Act: the reply ends.
     await onEnd({
       isAborted: false,
       responseMessage: { id: "answer", role: "assistant", parts: [{ type: "text", text: "Done" }] },
     });
+    // Assert: the stream is taken off the list all the same, and the reply's
+    // text isn't in any note.
     const { streamId } = mocks.commitChatTurn.mock.calls[0][0];
     expect(mocks.cancelUnregister).toHaveBeenCalledWith(streamId);
     expectNote(notes, "chat", "saving a reply failed", { chatId: "chat", error: "Error" });
     expectNote(notes, "chat", "clearing the running reply failed", { chatId: "chat", error: "Error: database is locked" });
     expect(JSON.stringify(notes)).not.toContain("Done");
 
+    // Arrange: a reply that can't even start, and a database that won't store
+    // this.
     mocks.agentStream.mockRejectedValue(new Error("stream setup failed"));
     mocks.failChatStream.mockImplementationOnce(() => { throw new Error("database is locked"); });
+    // Act and Assert: the person gets the error, and the log both failures.
     expect((await POST(request())).status).toBe(500);
     expectNote(notes, "chat", "recording a failed reply failed", { chatId: "chat", error: "Error: database is locked" });
     consoleSpy.mockRestore();
@@ -998,6 +1062,11 @@ describe("chat route setup boundary", () => {
     },
   );
 
+  /**
+   * A notification is only an extra. A push service that is slow or fails must
+   * not hold up or undo a saved reply. The failure is noted, or nobody would
+   * learn why notifications stay away.
+   */
   it.each(["pending", "rejected"])(
     "finishes saving and cleaning up the stream when push submission is %s",
     async (status) => {
@@ -1372,15 +1441,23 @@ describe("chat route setup boundary", () => {
     expect(mocks.cancelUnregister).toHaveBeenCalledWith(claim.streamId);
   });
 
+  /**
+   * OpenAI knows a part of a reply by its ID only if the reply was finished. If
+   * the ID of a stopped one were saved, the next message would name something
+   * that OpenAI doesn't have, and the chat would fail from then on. Without the
+   * IDs of finished replies, on the other hand, their thoughts would be lost.
+   */
   it.each([
     { isAborted: true, saved: { type: "text", text: "Partial", providerMetadata: { openai: {} } } },
     { isAborted: false, saved: { type: "text", text: "Partial", providerMetadata: { openai: { itemId: "msg_1" } } } },
   ])("saves a provider's ID only for a reply it finished (aborted: $isAborted)", async ({ isAborted, saved }) => {
+    // Arrange: a running reply.
     await POST(request());
     const onEnd = mocks.uiStreamOptions?.onEnd as (
       event: unknown,
     ) => Promise<void>;
 
+    // Act: it ends with the same part in both cases, stopped or finished.
     await onEnd({
       isAborted,
       responseMessage: {
@@ -1390,11 +1467,17 @@ describe("chat route setup boundary", () => {
       },
     });
 
+    // Assert: only the stopped one is saved without the ID.
     expect(mocks.completeChatStream).toHaveBeenCalledWith(expect.objectContaining({
       assistantMessage: { id: "assistant-message", parts: [saved] },
     }));
   });
 
+  /**
+   * A reply that broke off by an error isn't saved as if it were complete. The
+   * note says which provider it was, which is what an administrator needs
+   * first, and leaves out the provider's words.
+   */
   it("does not persist a partial assistant when the provider stream errors", async () => {
     const providerError = new Error("provider failed");
     let observedRead: Promise<ReadableStreamReadResult<unknown>> | undefined;
@@ -2413,6 +2496,10 @@ describe("chat route setup boundary", () => {
     });
   });
 
+  /**
+   * The order of the instructions is part of what is tested: the minimum length
+   * stands between the profile and the memories, and the date comes last.
+   */
   it("injects populated personalization and registers memory tools", async () => {
     mocks.parseChatRequest.mockResolvedValue({
       ...parsedRequest,
@@ -2457,7 +2544,15 @@ describe("chat route setup boundary", () => {
     expect(mocks.createMemoryTools).toHaveBeenCalledWith("user");
   });
 
+  /**
+   * The minimum length of replies stands in the instructions, at the very
+   * start. If a new setting changed them, the whole chat would be paid for
+   * again. So they must keep the number that the chat began with, and the new
+   * one goes to the latest message.
+   */
   it("keeps the start of the prompt when the reply length changes during a chat", async () => {
+    // Arrange: a chat whose first message was sent with 200 words, and a
+    // setting that is now 50.
     mocks.parseChatRequest.mockResolvedValue({
       ...parsedRequest,
       webSearchEnabled: false,
@@ -2484,8 +2579,11 @@ describe("chat route setup boundary", () => {
       memories: [],
     });
 
+    // Act: send one more message.
     await POST(request());
 
+    // Assert: the instructions and the earlier message are as before, and only
+    // the latest message has the new number.
     const system = content(mocks.agentSettings[0]);
     expect(system).toContain("at least 200 words");
     expect(system).not.toContain("at least 50 words");
@@ -2494,6 +2592,11 @@ describe("chat route setup boundary", () => {
     expect(textsOf(latest).join()).toContain("at least 50 words");
   });
 
+  /**
+   * With no details about the person and no minimum length, there must be no
+   * empty heading in the instructions. Zero switches the minimum off, so it
+   * must not turn into "at least 0 words".
+   */
   it("omits empty personalization context while leaving memory tools available", async () => {
     mocks.parseChatRequest.mockResolvedValue({
       ...parsedRequest,
@@ -3112,6 +3215,12 @@ describe("chat route setup boundary", () => {
     );
   });
 
+  /**
+   * What makes a spoken answer different must be in the message and not at the
+   * start of the request, or each change between typing and talking would cost
+   * the whole chat again. The message remembers which version of the voice note
+   * it had, so that it is sent the same way later.
+   */
   it("uses identical system instructions and tools for voice and text turns", async () => {
     mocks.inlineUploads.mockImplementation(async (value) => value);
     await POST(request());
@@ -3131,9 +3240,18 @@ describe("chat route setup boundary", () => {
     expect(JSON.stringify(mocks.convertToModelMessages.mock.calls[0][0])).not.toContain("For this response only");
   });
 
-  // OpenAI charges again for everything after the first difference from the
-  // previous request, and tools and instructions come before the messages.
+  /**
+   * OpenAI charges again for everything after the first difference from the
+   * previous request, and tools and instructions come before the messages. So a
+   * spoken turn has to list even the tools that need a screen, and forbid their
+   * use in a setting of its own. Two mistakes would be caught: tools that are
+   * missing from the list, which makes switching expensive, and tools that
+   * aren't forbidden, which lets the model write a document that nobody can see
+   * during a call.
+   */
   it("starts OpenAI voice and text turns alike, and forbids what needs a screen", async () => {
+    // Arrange: a client and a server that can do everything, with OpenAI's own
+    // address, since only there is it certain that tools can be forbidden.
     const everything = {
       ...parsedRequest,
       openuiSupported: true,
@@ -3155,11 +3273,14 @@ describe("chat route setup boundary", () => {
         },
       },
     });
+    // Act: the same message, once typed and once spoken.
     mocks.parseChatRequest.mockResolvedValue(everything);
     await POST(request());
     mocks.parseChatRequest.mockResolvedValue({ ...everything, responseStyle: "voice" });
     await POST(request());
 
+    // Assert: both start alike, and the tools that need a screen are really in
+    // the list, or the comparison would prove nothing.
     const [text, voice] = mocks.agentSettings;
     expect(voice.instructions).toEqual(text.instructions);
     expect(Object.keys(voice.tools as object)).toEqual(Object.keys(text.tools as object));
@@ -3168,6 +3289,7 @@ describe("chat route setup boundary", () => {
       expect.arrayContaining(["create_document", "run_python", "present_openui"]),
     );
 
+    // Which tools a request permits. Undefined means that nothing is forbidden.
     const allowed = (settings: Record<string, unknown>) =>
       (settings.providerOptions as { openai?: { allowedTools?: { toolNames: string[] } } })
         ?.openai?.allowedTools?.toolNames;
@@ -3177,9 +3299,13 @@ describe("chat route setup boundary", () => {
       expect(allowed(voice)).not.toContain(name);
     }
 
-    // A gateway that imitates OpenAI may not know how to forbid a tool.
+    // Arrange: a gateway that imitates OpenAI. It may not know how to forbid a
+    // tool, and could refuse the whole request because of the unknown setting.
     mocks.getModelConfig.mockResolvedValue({ ...modelConfig, providerId: "openai" });
+    // Act: the spoken message once more, through the gateway.
     await POST(request());
+    // Assert: no such setting is sent, and the tools that need a screen are
+    // left out instead.
     const gateway = mocks.agentSettings[2];
     expect(allowed(gateway)).toBeUndefined();
     expect(gateway.toolOrder).toContain("web_search");

@@ -5,6 +5,7 @@ import { CHAT_TITLE_POLL_MS } from "@overtchat/shared";
 import { parseHTML } from "linkedom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  fetchChatMarkdown,
   useChatReplyWatch,
   useChats,
   useForkChat,
@@ -65,6 +66,52 @@ afterEach(async () => {
   client.clear();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+/**
+ * The address is a contract with the server: a wrong format would copy JSON,
+ * and without the time zone all times would be in the server's. The refusal
+ * matters because an error page would otherwise be copied as if it were the
+ * chat.
+ */
+it("reads a chat as Markdown, in the phone's time zone", async () => {
+  // Arrange: a server where only another chat is replying. The id has a slash
+  // in it, which would change the address if it weren't encoded.
+  request
+    .mockResolvedValueOnce(Response.json({ activeChatIds: ["other"] }))
+    .mockResolvedValueOnce(new Response("# Trip\n"));
+
+  // Act and Assert: the text comes back unchanged, and the second request, the
+  // export, asks for the right chat, format and time zone.
+  await expect(fetchChatMarkdown("a/b")).resolves.toBe("# Trip\n");
+  const url = new URL(String(request.mock.calls[1][0]));
+  expect(url.pathname).toBe("/api/chat/a%2Fb/export");
+  expect(url.searchParams.get("format")).toBe("markdown");
+  expect(url.searchParams.get("timeZone")).toBe(
+    Intl.DateTimeFormat().resolvedOptions().timeZone,
+  );
+
+  // Arrange: a chat that no longer exists.
+  request
+    .mockResolvedValueOnce(Response.json({ activeChatIds: [] }))
+    .mockResolvedValueOnce(new Response("Not found", { status: 404 }));
+
+  // Act and Assert: it is an error that names the status, not a text.
+  await expect(fetchChatMarkdown("gone")).rejects.toThrow("404");
+});
+
+/**
+ * The server saves a reply when it ends. A copy taken before that would lack
+ * it, and nobody would notice until it was pasted.
+ */
+it("does not read a chat whose reply is still being written", async () => {
+  // Arrange: a server that lists this very chat as replying.
+  request.mockResolvedValueOnce(Response.json({ activeChatIds: ["chat"] }));
+
+  // Act and Assert: the person is told to wait, and the export was never asked
+  // for.
+  await expect(fetchChatMarkdown("chat")).rejects.toThrow("Wait for the reply");
+  expect(request).toHaveBeenCalledOnce();
 });
 
 it("asks for the chat list again until a new chat has its title", async () => {

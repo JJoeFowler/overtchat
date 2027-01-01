@@ -31,7 +31,12 @@ export type ChatRequestAction =
   | { type: "submit" }
   | { type: "compact" }
   | { type: "continue"; targetAssistantMessageId: string }
-  | { type: "edit"; targetUserMessageId: string }
+  | {
+      type: "edit";
+      targetUserMessageId: string;
+      /** The message before it, or null for a chat's first. With it, a message that never arrived can be sent again. */
+      previousMessageId?: string | null;
+    }
   | { type: "regenerate"; targetAssistantMessageId: string }
   | { type: "retry"; userMessageId: string };
 

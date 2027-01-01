@@ -28,6 +28,11 @@ export const personalization = {
       description:
         "About how many words a reply should have at least when there is enough to say. Spoken replies too. Set 0 to let the model decide.",
     },
+    memoryLimit: {
+      title: "Memory size",
+      description:
+        "How much room your profile and the memories have together, in characters (about 6 to a word). All of it is sent with every message, so a bigger memory costs a little more each time.",
+    },
     imageMaxSide: {
       title: "Photo size limit",
       description:

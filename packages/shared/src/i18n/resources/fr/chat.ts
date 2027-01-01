@@ -18,6 +18,11 @@ export const chat: Translation["chat"] = {
     scheduledTitle: "Lancée par la tâche planifiée « {{name}} »",
     scheduledLabel: "Tâche planifiée : {{name}}",
   },
+  effort: {
+    label: "Intensité de la réflexion",
+    instant: "Instantané",
+    nextCall: "Le nouveau niveau s’appliquera à partir du prochain appel.",
+  },
   composer: {
     resumeVoicePlaceholder: "Reprenez la voix pour continuer",
     replyPlaceholder: "Répondre…",
@@ -186,6 +191,9 @@ export const chat: Translation["chat"] = {
     closeShortcut: "Fermer (Échap)",
   },
   messages: {
+    sendAgain: "Renvoyer",
+    sendAgainTitle: "Renvoyer ce message ?",
+    sendAgainDescription: "Les réponses et messages suivants seront supprimés et réécrits.",
     loadingEarlier: "Chargement des messages plus anciens",
     loadEarlier: "Charger les messages plus anciens",
     scrollToBottom: "Faire défiler jusqu’en bas",
@@ -1053,6 +1061,9 @@ export const chat: Translation["chat"] = {
       contextWindow: "Fenêtre de contexte",
     },
     actions: {
+      copied: "Chat copié",
+      copyFailed: "Impossible de copier le chat",
+      copyWhileReplying: "Attendez la fin de la réponse, puis réessayez.",
       renamed: "Renommé",
       renameTitle: "Renommer le chat",
       renameFailed: "Impossible de renommer le chat",

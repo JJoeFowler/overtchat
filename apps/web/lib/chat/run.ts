@@ -210,6 +210,100 @@ export interface ChatExecutionOptions {
   unattended?: { title: string };
 }
 
+/**
+ * Answers one message: from the parsed request to the running reply. All ways
+ * into a chat end here: typing in an app, a voice call, and a scheduled task.
+ *
+ * **Nothing of the chat is written until the request has been checked.** So a
+ * wrong setting or a missing file can't cut off a chat that is being edited.
+ * The order is:
+ *
+ * 1. A request id that was already accepted isn't answered a second time. That
+ *    is how a client finds out whether a message arrived. A client that takes
+ *    receipts gets the same receipt again, whether the reply still runs or not.
+ *    An older one gets the running reply, or 409 when it has ended. The same id
+ *    with other content or for another chat is a 409. Temporary chats skip
+ *    this.
+ * 2. The model must exist, be switched on and write text (404). The chat must
+ *    not be writing a reply already (409). A stream id that is left in the chat
+ *    although nothing runs any more is taken over. The project must be the
+ *    person's (404).
+ * 3. For an existing chat, the messages come from the database, with the
+ *    client's intent applied to them. If that doesn't fit, it is a 409. A new
+ *    or temporary chat uses the messages of the request. A new chat may begin
+ *    with an edit if the client says that nothing came before the message,
+ *    because its first try was lost. In a new chat, other actions that need a
+ *    history are a 409.
+ * 4. If the chosen model is a router, it picks the real one, and the level of
+ *    thinking goes back to the default (400 if it has none to offer).
+ * 5. The skills are chosen by what the model, the client and the server can do.
+ *    The tools follow the same rule in the steps after this.
+ * 6. If a new message is saved, it gets the marks that it needs to be sent in
+ *    the same words later: spoken or typed, its date, and the minimum length of
+ *    replies.
+ * 7. The messages are turned into what the model gets, and the instructions are
+ *    put together. The remaining refusals are in between, all as 400, except
+ *    for a wrong configuration of the provider, which `chatErrorResponse`
+ *    answers as 503:
+ *    - the answer to continue doesn't end in text;
+ *    - the model doesn't have the chosen level of thinking;
+ *    - the chat should be summarized, but the size of the model's context isn't
+ *      known, or there are fewer than two messages of the person;
+ *    - the output limit leaves no room for input;
+ *    - an image is asked for without an image service or without tools;
+ *    - an attachment is neither an upload nor part of the request;
+ *    - the instructions for interactive answers were asked for and don't fit.
+ * 8. The connections to the tool servers are taken. Then `commitChatTurn`
+ *    claims the chat and saves the message in one transaction. It checks the
+ *    request id, the running reply and the history again, since another request
+ *    can have come in between, with the same answers as above. If it refuses,
+ *    the connections are released here. After that, every way out has to
+ *    release them and let go of the chat.
+ * 9. The model writes, with tools, for up to 50 steps, or until an interactive
+ *    answer was shown. After two tries at one, it has to do without. Older
+ *    messages are summarized when they no longer fit, if the size of the
+ *    model's context is known. A chat without a title gets one in the
+ *    background.
+ * 10. At the end, the reply, its costs and those of its images are saved
+ *     together. The person is notified if it came to its end without an error
+ *     or a stop, except after a summary that was asked for.
+ *
+ * **The start of a request should stay the same during a chat.** Providers keep
+ * it in a cache and charge little for it, but charge in full from the first
+ * difference on. That is why:
+ *
+ * - the date in the instructions is the day the chat started, and later days
+ *   are told in the messages;
+ * - the same holds for the minimum length of replies;
+ * - a spoken message is offered the same tools as a typed one, and those for
+ *   documents, for running code and for interactive answers are forbidden in a
+ *   setting that isn't part of the start. Only OpenAI's own address is known to
+ *   understand it. Elsewhere those tools are left out. All others, images
+ *   included, can be used in a call.
+ *
+ * A saved reply runs on when the client goes away, except in a call, and is cut
+ * short only by the Stop button, `options.signal`, or an error. A temporary
+ * chat is never written to the database, and its reply ends with the request.
+ *
+ * What goes wrong during the reply is noted in the log by its kind and with
+ * ids, and saved with the chat, where the person sees it. Images, documents and
+ * files that were finished before an error are kept, broken text isn't. A reply
+ * that was stopped is kept as far as it got, without references to things that
+ * the provider never stored.
+ *
+ * @param req - The request. Only its signal is used, and whether it asks for a
+ *   receipt.
+ * @param principal - The person, whose login the caller has checked.
+ * @param parsedRequest - The request as `parseChatRequest` returns it.
+ * @param options - What differs for calls and scheduled tasks.
+ * @returns A receipt with the id of the stream, the reply itself for temporary
+ *   chats and older clients, what `options.respond` makes of it, or an error
+ *   the person can understand, with its status.
+ * @throws {ChatRequestError} For the refusals in steps 4 and 7, and for a
+ *   history that doesn't fit in step 3.
+ * @throws {Error} When the reply couldn't be started. The chat is free again
+ *   then. `chatErrorResponse` turns both into answers.
+ */
 export async function runChat(
   req: Request,
   principal: ChatPrincipal,
@@ -282,6 +376,8 @@ export async function runChat(
   }
 
   const resolvedProjectId = existingChat?.projectId ?? projectId ?? null;
+  // The day the chat started stands in the instructions and never changes
+  // there, or the whole chat would be charged again after midnight.
   const chatStartedAt = existingChat?.createdAt ?? new Date();
   const startDate = localDate(timeZone, chatStartedAt);
   const today = localDate(timeZone);
@@ -322,6 +418,10 @@ export async function runChat(
       }
       throw error;
     }
+  } else if (action.type === "edit" && action.previousMessageId === null) {
+    // A new chat whose first message never arrived. The client says with `null`
+    // that nothing came before it, so no history is lost by starting anew.
+    persistUserMessage = true;
   } else if (
     !temporary &&
     (action.type === "edit" ||
@@ -666,7 +766,11 @@ export async function runChat(
               withRecentOpenUIPrograms(
                 withReplyLengthChanges(
                   withTurnDates(
-                    withResponseStyle(inlined, parsedRequest.responseStyle ?? "text"),
+                    withResponseStyle(
+                      inlined,
+                      parsedRequest.responseStyle ?? "text",
+                      modelConfig.builtInPrompts?.voice,
+                    ),
                     startDate,
                     today,
                   ),
@@ -726,6 +830,8 @@ export async function runChat(
     getServerCapability("search").provider !== "disabled";
   const webToolsEnabled =
     toolCallingEnabled && webSearchEnabled && webSearchAvailable;
+  // The app's instructions that an administrator has reworded for this model.
+  const ownPrompts = modelConfig.builtInPrompts;
   const systemParts = [
     modelConfig.systemPrompt,
     activePersonalization
@@ -738,10 +844,10 @@ export async function runChat(
       ? memorySystemPrompt(activePersonalization.memories)
       : null,
     projectSystemPrompt(project, projectChatFiles),
-    webToolsEnabled ? WEB_SEARCH_CITATION_PROMPT : null,
-    documentsEnabled ? DOCUMENT_TOOL_PROMPT : null,
-    sandboxInfo ? codeExecutionPrompt(sandboxInfo) : null,
-    imageToolsEnabled ? IMAGE_TOOL_PROMPT : null,
+    webToolsEnabled ? (ownPrompts?.webSearch ?? WEB_SEARCH_CITATION_PROMPT) : null,
+    documentsEnabled ? (ownPrompts?.documents ?? DOCUMENT_TOOL_PROMPT) : null,
+    sandboxInfo ? codeExecutionPrompt(sandboxInfo, ownPrompts?.codeExecution) : null,
+    imageToolsEnabled ? (ownPrompts?.images ?? IMAGE_TOOL_PROMPT) : null,
     imageGeneration
       ? "The user selected Create image for this turn. Treat their message as an image generation or editing request. Research with available tools or ask a clarifying question first when needed, then use the image tools when ready."
       : null,
@@ -912,6 +1018,8 @@ export async function runChat(
       ...CODE_EXECUTION_TOOL_ORDER,
       ...OPENUI_TOOL_ORDER,
     ];
+    // What a spoken answer may use: everything but the tools for documents, for
+    // running code and for interactive answers. Image tools stay.
     const spokenToolNames = agentToolNames.filter(
       (name) => !screenToolNames.includes(name),
     );
@@ -966,6 +1074,16 @@ export async function runChat(
             if (emitContextStatus) emitContextStatus(status);
             else pendingContextStatuses.push(status);
           },
+          /**
+           * Has the chat's own model summarize older messages, for
+           * `ChatContextManager`.
+           *
+           * It isn't tried again on failure. What it used is added to the costs
+           * of this reply. If its price isn't known, the whole reply has no
+           * price, since a sum without it would be too low.
+           *
+           * @returns The summary as the model wrote it.
+           */
           async summarize({ prompt, maxOutputTokens }) {
             const result = await generateText({
               model,
@@ -1126,6 +1244,17 @@ export async function runChat(
         onFirstToken() {
           firstTokenAt ??= Date.now();
         },
+        /**
+         * Adds up the price of each step.
+         *
+         * Each step is a request of its own, and prices can depend on the size
+         * of a request, so they can't be worked out from the total. How long
+         * the provider keeps the cache changes the price of writing to it. A
+         * step without a known price leaves the reply without one.
+         *
+         * @param usage - The tokens of this step. The last one also tells how
+         *   full the context is.
+         */
         onFinishStep(usage) {
           lastStepUsage = usage;
           const cost = estimateGenerationCost({
@@ -1147,6 +1276,15 @@ export async function runChat(
         onInferenceActivity(activity) {
           emitInferenceActivity?.(activity);
         },
+        /**
+         * Remembers the first error and notes it. Others usually follow from it
+         * and would only hide the cause.
+         *
+         * @param error - What the provider or a tool reported. Its message is
+         *   saved with the chat for the person. The note has it only if it is
+         *   known to be harmless or the administrator chose full error
+         *   messages. The server's console gets the whole error.
+         */
         onError(error) {
           if (streamError === null) {
             streamError = error;
@@ -1633,6 +1771,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+/**
+ * Turns an error from before the reply into an answer for the client.
+ *
+ * A `ChatRequestError` is meant for the person and passed on as it is. It isn't
+ * noted, since nothing is broken. A model that is set up wrongly gives a 503
+ * with the reason, which an administrator needs. Anything else is a 500 with a
+ * general sentence, because its message could hold private things. The last two
+ * are noted in the log.
+ *
+ * @param error - What `parseChatRequest` or `runChat` threw.
+ * @returns The answer as plain text.
+ */
 export function chatErrorResponse(error: unknown): Response {
   if (error instanceof ChatRequestError) {
     return new Response(error.message, { status: error.status });

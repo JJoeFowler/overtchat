@@ -264,6 +264,19 @@ export const models: Translation["models"] = {
     reservedExtraParam: "额外图像参数中不能设置 {{key}}。",
     extraParamsTooLarge: "额外图像参数不得超过 16 KiB。",
   },
+  builtInPrompts: {
+    title: "应用自带的指令",
+    description:
+      "应用会在需要时将这些内容添加到系统提示词中。可以为此模型修改文字，或清空某一栏以不发送任何内容。个人资料、记忆、期望的回复长度、项目、技能和日期也会一并添加。",
+    reset: "使用应用的文字",
+    parts: {
+      voice: "语音回复",
+      webSearch: "网页搜索",
+      documents: "文档",
+      codeExecution: "运行代码",
+      images: "创建图片",
+    },
+  },
   advanced: {
     title: "高级",
     description: "此模型的可选提示词和服务商专属行为。",

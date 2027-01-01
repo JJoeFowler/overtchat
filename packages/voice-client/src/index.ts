@@ -160,6 +160,12 @@ export class OvertChatVoiceClient {
    * twice.
    */
   private savingLast = false;
+  /** The thinking level that was chosen last. */
+  private wantedLevel?: string;
+  /**
+   * The running `sendLevel`, which also takes care of a level chosen meanwhile.
+   */
+  private sendingLevel?: Promise<boolean>;
 
   constructor(grant: VoiceSessionGrant, callbacks: VoiceClientCallbacks, private readonly platform: VoiceClientPlatform) {
     this.grant = grant;
@@ -558,6 +564,58 @@ export class OvertChatVoiceClient {
       if (await this.saveSpeaking()) return;
     }
     note("voice", "the last speaking times were never saved", { sessionId: this.grant.sessionId });
+  }
+
+  /**
+   * Changes how much the model thinks, from the next answer on. The call goes
+   * on.
+   *
+   * @param reasoningLevel - a level that the chat's model knows.
+   * @returns whether the server took the last level that was chosen. False
+   *   usually means a lost connection or an older server. It never throws.
+   */
+  setReasoningLevel(reasoningLevel: string): Promise<boolean> {
+    this.wantedLevel = reasoningLevel;
+    return (this.sendingLevel ??= this.sendLevel().finally(() => { this.sendingLevel = undefined; }));
+  }
+
+  /**
+   * Sends the chosen level, and then again if another was chosen meanwhile.
+   *
+   * One at a time, so that the last choice is also the last to arrive. Two
+   * requests at once could overtake each other and leave the older choice in
+   * place. Of the levels that are chosen while a request runs, only the last is
+   * sent.
+   *
+   * @returns whether the server took the last one.
+   */
+  private async sendLevel(): Promise<boolean> {
+    let sent: string | undefined;
+    let done = false;
+    while (this.wantedLevel !== sent) {
+      sent = this.wantedLevel;
+      done = await this.patchLevel(sent!);
+    }
+    return done;
+  }
+
+  /**
+   * Sends one level to the server.
+   *
+   * @returns whether the server took it. A lost connection counts as no. Both a
+   *   refusal and a lost connection are noted, under different names.
+   */
+  private async patchLevel(reasoningLevel: string): Promise<boolean> {
+    const response = await this.platform.fetch("/api/voice/session", {
+      method: "PATCH",
+      headers: { "X-OvertChat-Voice-Ticket": this.grant.token, "Content-Type": "application/json" },
+      body: JSON.stringify({ reasoningLevel }),
+    }).catch((error) => {
+      noteErrorKind("voice", "changing the thinking level got no answer", error, { sessionId: this.grant.sessionId });
+      return undefined;
+    });
+    if (response && !response.ok) note("voice", "the server refused the thinking level", { sessionId: this.grant.sessionId, status: response.status });
+    return response?.ok === true;
   }
 
   /**

@@ -9,10 +9,35 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   ChatMessageQueue,
   getChatQueueStore,
+  imageOptionsFromMetadata,
+  imageRequestMetadata,
   type ChatGenerationCoordinator,
   type QueuedChatMessage,
 } from "@overtchat/shared";
 import { getApiBase } from "@/lib/api";
+
+/**
+ * A queued draft in the form in which the chat library sends it.
+ *
+ * A request for a picture is also written into the message itself. It otherwise
+ * stands only in the request's body, which is gone if sending fails, and "Send
+ * again" would then ask for words.
+ *
+ * @param message - The draft, with the body of its request.
+ * @returns The text and the files, and for a picture its size and quality as
+ *   `metadata`.
+ */
+export function queuedUserMessage(message: QueuedChatMessage): SentMessage {
+  const metadata = imageRequestMetadata(imageOptionsFromMetadata(message.body));
+  return { text: message.text, files: message.files, ...(metadata ? { metadata } : {}) };
+}
+
+/** What the chat library takes for a new message. It makes the id itself. */
+type SentMessage = {
+  text: string;
+  files: QueuedChatMessage["files"];
+  metadata?: ReturnType<typeof imageRequestMetadata>;
+};
 
 export function useChatQueue({
   chatId,
@@ -27,7 +52,7 @@ export function useChatQueue({
   temporary?: boolean;
   status: string;
   sendMessage: (
-    message: { text: string; files: QueuedChatMessage["files"] },
+    message: SentMessage,
     options: { body: Record<string, unknown> },
   ) => Promise<void>;
   generation: ChatGenerationCoordinator;
@@ -56,10 +81,7 @@ export function useChatQueue({
       prepare: generation.prepare,
       cancel: generation.cancel,
       send: (message) =>
-        latest.current(
-          { text: message.text, files: message.files },
-          { body: message.body },
-        ),
+        latest.current(queuedUserMessage(message), { body: message.body }),
     });
     return () => {
       detach();

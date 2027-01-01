@@ -44,6 +44,8 @@ export interface MobileVoiceController extends VoiceState {
   toggleMute: () => void;
   interrupt: () => void;
   sendMessage: (text: string) => Promise<boolean>;
+  /** From the next answer on. The call goes on. */
+  setReasoningLevel: (level: VoiceOptions["reasoningLevel"]) => Promise<void>;
   dismissError: () => void;
   dismissWarning: () => void;
 }
@@ -223,6 +225,12 @@ export function useMobileVoice(options: VoiceScreen & {
   const covered = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const permissionAttempt = useRef(0);
   const preparingPermission = useRef<number | null>(null);
+  /**
+   * The thinking level that was chosen last. `start` forgets it at its
+   * beginning, and gives the call the one that was chosen since then, while
+   * Android asked for the microphone.
+   */
+  const chosenLevel = useRef<VoiceOptions["reasoningLevel"] | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [permissionError, setPermissionError] = useState<string | null>(null);
   const [state, setState] = useState<VoiceState>(() => heldVoiceState(options.chatId)
@@ -348,6 +356,7 @@ export function useMobileVoice(options: VoiceScreen & {
     const attempt = ++permissionAttempt.current;
     const current = controller.current;
     setPreparing(true);
+    chosenLevel.current = null;
     setPermissionError(null);
     try {
       endHeldVoiceCall("another chat was opened");
@@ -358,7 +367,7 @@ export function useMobileVoice(options: VoiceScreen & {
       await waitForVoiceForeground(requested);
       if (preparingPermission.current === attempt) preparingPermission.current = null;
       if (attempt === permissionAttempt.current && current === controller.current && focused.current && AppState.currentState === "active") {
-        await current?.start(config);
+        await current?.start(chosenLevel.current ? { ...config, reasoningLevel: chosenLevel.current } : config);
       }
     } catch (error) {
       // Also when the person has moved on, because then nothing shows it.
@@ -392,6 +401,10 @@ export function useMobileVoice(options: VoiceScreen & {
     toggleMute: () => controller.current?.toggleMute(),
     interrupt: () => controller.current?.interrupt(),
     sendMessage: (text: string) => controller.current?.sendMessage(text) ?? Promise.resolve(false),
+    setReasoningLevel: (level) => {
+      chosenLevel.current = level;
+      return controller.current?.setReasoningLevel(level) ?? Promise.resolve();
+    },
     dismissWarning: () => controller.current?.dismissWarning(),
     dismissError: () => { setPermissionError(null); controller.current?.dismissError(); },
   };

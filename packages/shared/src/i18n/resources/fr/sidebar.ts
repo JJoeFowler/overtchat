@@ -172,6 +172,7 @@ export const sidebar: Translation["sidebar"] = {
     pinnedChatLabel: "Chat épinglé",
     chatMenu: {
       share: "Partager",
+      copy: "Copier le chat",
       moveToProject: "Déplacer vers un projet",
       noProjectsYet: "Vous n’avez pas encore créé de projet.",
     },

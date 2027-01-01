@@ -298,6 +298,19 @@ export const models = {
     reservedExtraParam: "{{key}} cannot be set in extra image parameters.",
     extraParamsTooLarge: "Extra image parameters must be at most 16 KiB.",
   },
+  builtInPrompts: {
+    title: "The app's own instructions",
+    description:
+      "The app adds these to your system prompt when they apply. Change the words for this model, or empty a box to send nothing. Your profile, memories, wished reply length, project, skills and the date are added too.",
+    reset: "Use the app's text",
+    parts: {
+      voice: "Spoken replies",
+      webSearch: "Web search",
+      documents: "Documents",
+      codeExecution: "Running code",
+      images: "Creating images",
+    },
+  },
   advanced: {
     title: "Advanced",
     description: "Optional prompt and provider-specific behavior for this model.",

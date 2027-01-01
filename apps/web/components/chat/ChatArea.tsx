@@ -29,6 +29,8 @@ import {
   modelSupportsToolCalling,
   toggleChatMcpServer,
   imageOptionsFromMetadata,
+  imageRequestMetadata,
+  imageRequestOf,
   ChatReplyTransport,
   type ImageGenerationOptions,
   type ChatReasoningLevel,
@@ -1112,22 +1114,33 @@ export function ChatArea({
    * It does nothing while a reply is running or during a call, because both
    * write to the same chat, and nothing without a model to answer.
    *
+   * A request for a picture stays one. The message says so again, because the
+   * new one replaces the old one together with what it carried, and this attempt
+   * can fail too.
+   *
    * @param messageId - The message to send again; it keeps its id.
    * @param text - The new text.
    * @param files - The attachments that it keeps.
    */
   function handleEdit(messageId: string, text: string, files: FileUIPart[]) {
-    if (streaming || !configured) return;
+    if (streaming || voiceActive || !configured) return;
+    const index = messages.findIndex((message) => message.id === messageId);
+    const imageRequest = imageRequestOf(messages, messageId);
     setInferenceActivity(null);
     setContextStatus(null);
     markGenerationStarted();
     sendMessage(
-      { text, files, messageId },
+      { text, files, messageId, metadata: imageRequestMetadata(imageRequest) },
       {
-        body: requestBody({
-          type: "edit",
-          targetUserMessageId: messageId,
-        }),
+        body: requestBody(
+          {
+            type: "edit",
+            targetUserMessageId: messageId,
+            previousMessageId: messages[index - 1]?.id ?? null,
+          },
+          false,
+          imageRequest,
+        ),
       },
     );
   }
@@ -1324,10 +1337,7 @@ export function ChatArea({
         onSelectModel: handleSelectModel,
       }}
       onSelectReasoningLevel={(level) => {
-        if (voiceActive) void endVoice().then((ended) => {
-          if (ended) setReasoningLevels({ ...reasoningLevels, [selectedId]: level });
-        });
-        else setReasoningLevels({ ...reasoningLevels, [selectedId]: level });
+        setReasoningLevels({ ...reasoningLevels, [selectedId]: level });
       }}
       onToggleSearch={() => {
         if (searchAvailable && !voiceActive) setSearchRequested((selected) => !selected);
@@ -1497,7 +1507,7 @@ export function ChatArea({
                 ? undefined
                 : (text) => composerRef.current?.addQuote(text)
             }
-            onEdit={handleEdit}
+            onEdit={voiceActive || streaming || !configured ? undefined : handleEdit}
             onReconnect={handleReconnect}
           />
 

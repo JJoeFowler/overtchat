@@ -33,7 +33,7 @@ raw.exec(`
   CREATE TABLE user (
     id TEXT PRIMARY KEY NOT NULL
   );
-  CREATE TABLE voice_sessions (chat_id TEXT PRIMARY KEY, id TEXT NOT NULL, user_id TEXT NOT NULL, auth_session_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
+  CREATE TABLE voice_sessions (chat_id TEXT PRIMARY KEY, id TEXT NOT NULL, user_id TEXT NOT NULL, auth_session_id TEXT NOT NULL, expires_at INTEGER NOT NULL, reasoning_level TEXT);
   CREATE TABLE chats (
     model_config_id TEXT,
     id TEXT PRIMARY KEY NOT NULL,
@@ -180,7 +180,7 @@ function messageIds(): string[] {
 describe("transactional chat turns", () => {
   it("fences old voice sessions and competing text writes inside the transaction", () => {
     seedChat();
-    raw.prepare("INSERT INTO voice_sessions VALUES ('chat', 'voice-session', 'user', 'login', ?)").run(Date.now() + 60000);
+    raw.prepare("INSERT INTO voice_sessions (chat_id, id, user_id, auth_session_id, expires_at) VALUES ('chat', 'voice-session', 'user', 'login', ?)").run(Date.now() + 60000);
     const input = { chatId: "chat", userId: "user", projectId: null, streamId: "stream",
       clientRequestId: "request", requestFingerprint: "fingerprint", staleStreamId: null,
       userMessage: { id: "spoken", parts: [{ type: "text" as const, text: "Hello" }], metadata: { responseStyle: "voice-v1" } },

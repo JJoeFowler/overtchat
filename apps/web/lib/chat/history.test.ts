@@ -40,6 +40,28 @@ describe("reconstructPersistedMessages", () => {
       requestMessages: [stored[2]], action: { ...action, targetAssistantMessageId: "user-2" },
     })).toThrow(ChatHistoryConflictError);
   });
+  /**
+   * "Continue" pressed twice sends two requests, each with its own id, so the
+   * check for a repeated request doesn't catch the second. If it arrives after
+   * the first has ended, no reply is running either, and it would add the same
+   * text again. Catches: comparing only the id of the reply.
+   */
+  it("refuses to continue a reply again from a page that has not seen the first time", () => {
+    // Arrange: the page has the reply as it was cut off, the server has it with more.
+    const part = (text: string) => [{ type: "step-start" as const }, { type: "text" as const, text }];
+    const before = { ...stored[3], parts: part("The first half") };
+    const after = { ...before, parts: [...before.parts, ...part(" and the second.")] };
+    const action = { type: "continue" as const, targetAssistantMessageId: before.id };
+    const request = (saved: UIMessage, shown: UIMessage) => () =>
+      reconstructPersistedMessages({ storedMessages: [stored[2], saved], requestMessages: [shown], action });
+
+    // Act and assert: once is fine, the repeat is refused, and so is nothing else.
+    expect(request(before, before)).not.toThrow();
+    expect(request(after, before)).toThrow(ChatHistoryConflictError);
+    expect(request(after, after)).not.toThrow();
+    // Stopped by hand, the server may have a few words more in the same step.
+    expect(request({ ...before, parts: part("The first half of") }, before)).not.toThrow();
+  });
   it("compacts canonical history without adding or replacing a message", () => {
     expect(
       reconstructPersistedMessages({
@@ -82,6 +104,28 @@ describe("reconstructPersistedMessages", () => {
         action: { type: "edit", targetUserMessageId: "user-2" },
       }).messages.map(({ id }) => id),
     ).toEqual(["user-1", "assistant-1", "user-2"]);
+  });
+
+  /**
+   * A message can be lost on the way and then be sent again as an edit. It must
+   * be added, but only behind the message that its writer saw last. Otherwise
+   * it would answer something they never read, or land in a chat that went on
+   * elsewhere.
+   */
+  it("adds a message that never arrived, unless the chat went on without it", () => {
+    // Sends the lost message again, with a claim about what came before it.
+    const edit = (previousMessageId?: string | null) => () =>
+      reconstructPersistedMessages({
+        storedMessages: stored,
+        requestMessages: [message("lost", "user")],
+        action: { type: "edit", targetUserMessageId: "lost", previousMessageId },
+      }).messages.map(({ id }) => id);
+
+    // Act and Assert: with the right claim it comes last. An earlier message,
+    // "nothing", and an older client that claims nothing are refused.
+    const ids = stored.map(({ id }) => id);
+    expect(edit(ids.at(-1))()).toEqual([...ids, "lost"]);
+    for (const previous of [ids[0], null, undefined]) expect(edit(previous)).toThrow();
   });
 
   it("reconstructs regeneration context through the preceding user turn", () => {

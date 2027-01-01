@@ -1,6 +1,11 @@
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { Ionicons } from "@expo/vector-icons";
-import type { ImageGenerationOptions, ModelBrandIconId } from "@overtchat/shared";
+import type {
+  ChatReasoningLevel,
+  ImageGenerationOptions,
+  ModelBrandIconId,
+  ModelReasoningLevel,
+} from "@overtchat/shared";
 import type { FileUIPart } from "ai";
 import * as Haptics from "expo-haptics";
 import { TextInputWrapper } from "expo-paste-input";
@@ -22,6 +27,8 @@ import { dictationErrorMessage } from "@/lib/chat/message";
 import { useTheme } from "@/lib/theme";
 import { toastError } from "@/lib/toast";
 import { useDictation } from "@/lib/useDictation";
+import { effortLabel } from "@/lib/chat/effort";
+import { EffortSlider } from "./EffortSlider";
 import { LiveDictation } from "./LiveDictation";
 import { MessageQueue, type MessageQueueProps } from "./MessageQueue";
 import { AttachmentChip } from "./AttachmentChip";
@@ -162,7 +169,9 @@ function ComposerView({
   imageOptions, imageModel, imageSupportsQuality, imageConfiguredSize, onImageOptions,
   modelLabel,
   modelIconId,
-  thinkingLevelLabel,
+  effortLevels = [],
+  effort = "default",
+  onEffortChange,
   attachments,
   attachmentMeta,
   uploading,
@@ -207,7 +216,10 @@ function ComposerView({
   onImageOptions?: (value: ImageGenerationOptions | undefined) => void;
   modelLabel?: string;
   modelIconId?: ModelBrandIconId;
-  thinkingLevelLabel?: string;
+  /** The levels of thinking the model offers. */
+  effortLevels?: ModelReasoningLevel[];
+  effort?: ChatReasoningLevel;
+  onEffortChange?: (level: ModelReasoningLevel) => void;
   attachments: FileUIPart[];
   attachmentMeta: Record<string, AttachmentMeta>;
   uploading: boolean;
@@ -238,6 +250,8 @@ function ComposerView({
   });
 
   const [submitting, setSubmitting] = useState(false);
+  const [choosingEffort, setChoosingEffort] = useState(false);
+  const effortShown = effortLevels.length > 1 && effort !== "default" && onEffortChange !== undefined;
 
   function startDictation() {
     if (dictation.status !== "idle") return;
@@ -462,6 +476,10 @@ function ComposerView({
           />
         </TextInputWrapper>
 
+        {effortShown && choosingEffort ? (
+          <EffortSlider levels={effortLevels} level={effort} onChange={onEffortChange} />
+        ) : null}
+
         <View style={styles.controlsRow}>
           <Pressable
             accessibilityRole="button"
@@ -559,14 +577,7 @@ function ComposerView({
           {modelLabel ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={
-                thinkingLevelLabel
-                  ? t("chat.mobile.composer.modelAndThinking", {
-                      model: modelLabel,
-                      thinking: thinkingLevelLabel,
-                    })
-                  : t("chat.mobile.composer.modelLabel", { model: modelLabel })
-              }
+              accessibilityLabel={t("chat.mobile.composer.modelLabel", { model: modelLabel })}
               accessibilityState={{ disabled: textInputDisabled }}
               disabled={textInputDisabled}
               onPress={openModelPicker}
@@ -603,20 +614,36 @@ function ComposerView({
                 >
                   {modelLabel}
                 </Text>
-                {thinkingLevelLabel ? (
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.modelButtonThinking,
-                      {
-                        color: colors.mutedForeground,
-                        fontFamily: fonts.sansMedium,
-                      },
-                    ]}
-                  >
-                    {thinkingLevelLabel}
-                  </Text>
-                ) : null}
+              </View>
+            </Pressable>
+          ) : null}
+          {effortShown ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${t("chat.effort.label")}: ${effortLabel(effort, t)}`}
+              accessibilityState={{ expanded: choosingEffort }}
+              onPress={() => {
+                Haptics.selectionAsync().catch(() => {});
+                setChoosingEffort((open) => !open);
+              }}
+              style={({ pressed }) => [styles.effortHitTarget, { opacity: pressed ? 0.8 : 1 }]}
+            >
+              <View
+                style={[
+                  styles.modelButtonSurface,
+                  {
+                    backgroundColor: choosingEffort ? colors.accent : colors.muted,
+                    borderRadius: radii.pill,
+                  },
+                ]}
+              >
+                <Ionicons name="speedometer-outline" size={15} color={colors.mutedForeground} />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.effortLabel, { color: colors.foreground, fontFamily: fonts.sansMedium }]}
+                >
+                  {effortLabel(effort, t)}
+                </Text>
               </View>
             </Pressable>
           ) : null}
@@ -893,7 +920,8 @@ const styles = StyleSheet.create({
   },
   modelButtonIcon: { flexShrink: 0 },
   modelButtonLabel: { flexShrink: 1, minWidth: 0, fontSize: 13 },
-  modelButtonThinking: { flexShrink: 0, fontSize: 13 },
+  effortHitTarget: { height: 48, flexShrink: 0, justifyContent: "center" },
+  effortLabel: { fontSize: 13 },
   controlsSpacer: { flex: 1 },
   iconHitTarget: {
     width: 48,

@@ -44,6 +44,44 @@ export function useChats() {
   });
 }
 
+/**
+ * The name of the error that `fetchChatMarkdown` throws while a reply is still
+ * being written. That is no failure, so callers don't put it into the log.
+ */
+export const STILL_REPLYING = "StillReplyingError";
+
+/**
+ * Reads a whole chat as Markdown, for "Copy chat". The text is written by the
+ * server's export, the same as the web app's: files, images and documents are
+ * only named. The server has every message, while the device may hold an older
+ * copy or none at all.
+ *
+ * A reply is only saved when it ends, so an export taken before that would lack
+ * it without saying so. The server is therefore first asked which chats are
+ * replying. Asked in this order, a reply that ends in between is in the export.
+ *
+ * @param chatId - Any chat of the account, open or not.
+ * @returns The text, with times in the phone's time zone.
+ * @throws An error named `STILL_REPLYING`, with a translated message, if a reply
+ *   is still being written, one with the status if the server refuses the export, and whatever the
+ *   requests throw.
+ */
+export async function fetchChatMarkdown(chatId: string): Promise<string> {
+  // Asked first: a reply that ends after this is in the export.
+  if ((await fetchActiveChatIds()).includes(chatId)) {
+    throw Object.assign(new Error(i18n.t("chat.mobile.actions.copyWhileReplying")), { name: STILL_REPLYING });
+  }
+  const query = new URLSearchParams({
+    format: "markdown",
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
+  const res = await authFetch(
+    `${getApiBase()}/api/chat/${encodeURIComponent(chatId)}/export?${query}`,
+  );
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.text();
+}
+
 /** Tells the server the chat is in front of its owner, and drops its dot here. */
 export async function markChatSeen(
   client: QueryClient,
@@ -62,9 +100,16 @@ export async function markChatSeen(
 }
 
 /**
- * Marks a chat's replies as read while it is the chat on screen. `watching`
- * is false when another screen covers it or the app is away. A server from
- * before chats kept this marker never reports one unread, so is never told.
+ * Marks a chat's replies as read while it is the chat on screen. It does so
+ * whenever the chat list says that there is something unread, also when a reply
+ * arrives while the chat is open.
+ *
+ * If the server can't be told, that is noted, and nothing is tried again here:
+ * the next list reports the chat as unread once more. A server from before
+ * chats kept this marker never reports one unread, so is never told.
+ *
+ * @param chatId - The chat on the screen.
+ * @param watching - False when another screen covers it or the app is away.
  */
 export function useReadChatReplies(chatId: string, watching: boolean) {
   const client = useQueryClient();

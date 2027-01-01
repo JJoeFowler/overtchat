@@ -1,4 +1,7 @@
-/** Voice calls: POST starts one, DELETE ends it. */
+/**
+ * Voice calls: POST starts one, PATCH changes how hard the model thinks during
+ * it, DELETE ends it.
+ */
 
 import { z } from "zod";
 import { auth } from "@/lib/auth/server";
@@ -8,9 +11,9 @@ import { getProject } from "@/lib/db/projects";
 import { getServerCapability } from "@/lib/db/serverCapabilities";
 import { normalizeTimeZone } from "@/lib/chat/current-date";
 import { getVoiceCapability } from "@/lib/voice/capability";
-import { issueVoiceTicket } from "@/lib/voice/ticket";
+import { issueVoiceTicket, verifyVoiceTicket } from "@/lib/voice/ticket";
 import {
-  claimVoiceSession, endVoiceSession, releaseLostVoiceSession,
+  claimVoiceSession, endVoiceSession, getVoicePrincipal, releaseLostVoiceSession, setVoiceReasoningLevel,
 } from "@/lib/db/voiceSessions";
 import { VOICE_HEARTBEAT_MS } from "@/lib/voice/events";
 import { REASONING_EFFORTS } from "@overtchat/shared";
@@ -21,6 +24,12 @@ import {
 } from "@overtchat/shared";
 
 /**
+ * The levels of thinking that a client may ask for, the same at the start of a
+ * call and during it.
+ */
+const reasoningLevel = z.enum(["default", "off", "on", ...REASONING_EFFORTS]);
+
+/**
  * What a client says about the call it wants to start. Settings that older
  * clients don't send have a default.
  */
@@ -29,8 +38,8 @@ const inputSchema = z.object({
   projectId: z.string().min(1).max(300).nullable().default(null),
   modelConfigId: z.string().min(1),
   webSearchEnabled: z.boolean().default(false),
-  reasoningLevel: z.enum(["default", "off", "on", ...REASONING_EFFORTS]).default("default"),
   openuiEnabled: z.boolean().default(false),
+  reasoningLevel: reasoningLevel.default("default"),
   timeZone: z.string().max(100).default("UTC"),
   /** The session of the same call that lost its connection. */
   replacesSessionId: z.string().min(1).max(100).optional(),
@@ -151,6 +160,34 @@ export async function POST(request: Request) {
   return Response.json(grant, {
     headers: { "Cache-Control": "no-store" },
   });
+}
+
+/**
+ * Changes how hard the model thinks, without ending the call.
+ *
+ * The ticket can't be changed once it is signed, so the new level is stored
+ * with the call and goes before the one in the ticket. It counts from the next
+ * answer on; one that is being written isn't touched.
+ *
+ * The login and the ticket must belong together and the call must still be open
+ * (401). An unknown level is refused (400).
+ *
+ * @param request - The request with the ticket in "x-overtchat-voice-ticket"
+ *   and `{ reasoningLevel }` as JSON.
+ * @returns 204, or one of the errors above.
+ */
+export async function PATCH(request: Request) {
+  const session = await auth.api.getSession({ headers: request.headers });
+  if (!session) return new Response("Unauthorized", { status: 401 });
+  const ticket = verifyVoiceTicket(request.headers.get("x-overtchat-voice-ticket") ?? "");
+  if (!ticket || ticket.userId !== session.user.id || !getVoicePrincipal(ticket.sessionId, ticket.chatId, ticket.userId)) {
+    return new Response("Voice session expired", { status: 401 });
+  }
+  const parsed = z.object({ reasoningLevel }).safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return new Response("Invalid level", { status: 400 });
+  setVoiceReasoningLevel(ticket.sessionId, parsed.data.reasoningLevel);
+  note("voice", "thinking level changed", { sessionId: ticket.sessionId, level: parsed.data.reasoningLevel });
+  return new Response(null, { status: 204 });
 }
 
 /**

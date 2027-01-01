@@ -23,8 +23,13 @@ import { runInSandbox, type SandboxFile, type SandboxInfo } from "./client";
 /** Exhaustive code-execution tool names in deterministic provider order. */
 export const CODE_EXECUTION_TOOL_ORDER = Object.freeze([RUN_PYTHON_TOOL_NAME] as const);
 
+/** The most files that go along with one run. */
 const MAX_INPUT_FILES = 50;
+/**
+ * How many images of a run the model gets to see. The person gets all of them.
+ */
 const MAX_MODEL_IMAGES = 4;
+/** The longest program that the model may send. */
 const MAX_CODE_CHARS = 200_000;
 /** Room for a numbered suffix, so a saved name stays within the name limits. */
 const NAME_SUFFIX_RESERVE = 20;
@@ -70,12 +75,32 @@ export function mediaTypeFor(name: string): string {
   return MEDIA_TYPES[extension] ?? "application/octet-stream";
 }
 
-export function codeExecutionPrompt(info: SandboxInfo): string {
+/**
+ * What the model is told about running code. An administrator can replace it
+ * for a model, so it is a fixed text on its own.
+ */
+export const CODE_EXECUTION_PROMPT = `Code execution:
+Use run_python to compute exact numbers, analyze data files, edit images, and create or convert files such as charts, spreadsheets, Word documents, PDFs and presentations. Report results from the code's output instead of estimating. The user sees a file in your reply only when you link it by name, such as ![Chart](chart.png) to show an image or [Report](report.docx) to offer a download; write spaces as %20. Link only finished files a run returned, not intermediate ones.`;
+
+/**
+ * The part of the system prompt about running code: the instructions, then the
+ * guides that this sandbox has for file types.
+ *
+ * The guides are added here and aren't part of the text that an administrator
+ * can replace, because they depend on what is installed.
+ *
+ * @param info - What the sandbox reported about itself.
+ * @param instructions - The administrator's wording, or the app's own.
+ * @returns The part. Without guides, just the instructions.
+ */
+export function codeExecutionPrompt(
+  info: SandboxInfo,
+  instructions = CODE_EXECUTION_PROMPT,
+): string {
   const skills = info.skills
     .map((skill) => `${skill.name} (${skill.path}): ${skill.description}`)
     .join("\n");
-  return `Code execution:
-Use run_python to compute exact numbers, analyze data files, edit images, and create or convert files such as charts, spreadsheets, Word documents, PDFs and presentations. Report results from the code's output instead of estimating. The user sees a file in your reply only when you link it by name, such as ![Chart](chart.png) to show an image or [Report](report.docx) to offer a download; write spaces as %20. Link only finished files a run returned, not intermediate ones.${
+  return `${instructions}${
     skills
       ? `\nBefore working with one of these file types, read its guide with run_python, for example print(open(path).read()):\n${skills}`
       : ""
@@ -91,10 +116,42 @@ function toolDescription(info: SandboxInfo | undefined): string {
 }
 
 /**
- * run_python sends the conversation's files to the sandbox and saves the files
- * a run returns as the user's uploads, named uniquely within the conversation
- * except that a run's file replaces an earlier run's file of the same name.
- * The model reads at most `outputTokens` of a run's printed output.
+ * Makes the `run_python` tool for one request. It gives the conversation's
+ * files to the sandbox, and keeps what a run makes as uploads of the person.
+ *
+ * 1. `inputs` collects the files, newest first, up to the limits for their
+ *    number and size.
+ * 2. The sandbox runs the code. The model may ask for a time limit of its own,
+ *    up to 240 seconds or the sandbox's limit, whichever is lower. Code that
+ *    fails or takes too long is a result like any other.
+ * 3. `save` turns each file that comes back into an upload, one after another.
+ * 4. The result is stored with the chat: the exit code and signal, the time,
+ *    the printed output, the saved files, those that the sandbox didn't return,
+ *    and the names of the inputs that didn't fit (`omittedInputs`).
+ * 5. `toModelOutput` makes the text for the model from it with `formatRun`. A
+ *    model that can see images also gets the first four that a chat can show,
+ *    read from their uploads. One that can't be read any more is left out.
+ *
+ * A program refers to files by name, in this run and in later ones. So a name
+ * must stand for one file in the whole conversation: `takenNames` holds all of
+ * them, in lower case, and `reserveName` picks a free one. The exception is a
+ * file from an earlier run. Saving under its name again replaces it, as it
+ * would on a disk. The older upload isn't deleted.
+ *
+ * The same tools also serve to read runs of earlier replies, when no sandbox is
+ * available. Then `info` is missing and usual limits stand in.
+ *
+ * @param userId - Whose uploads are read and written.
+ * @param files - The conversation's files with their unique names, oldest
+ *   first, from `listChatFiles`.
+ * @param supportsImageInput - Whether the model can see images.
+ * @param outputTokens - How much printed output the model may read, counted as
+ *   three characters per token.
+ * @param info - What the sandbox reported: its limits, packages and programs.
+ * @returns The tool under its name. Running it rejects with a `SandboxError`
+ *   when the sandbox can't be used, with the stop's reason when the reply was
+ *   stopped, and with the error of the disk or the database when a file can't
+ *   be saved.
  */
 export function createCodeExecutionTools({
   userId,
@@ -117,7 +174,20 @@ export function createCodeExecutionTools({
   const takenNames = new Map(files.map((file) => [file.name.toLowerCase(), file.fromRun === true]));
   const savedFiles: ChatFile[] = [];
 
-  /** `runNames` holds the names this run saved, which it cannot replace. */
+  /**
+   * Picks the name under which a file of a run is saved, and marks it as taken.
+   *
+   * The name is made safe first, with 20 characters to spare for a number. It
+   * is used as it is when nothing has it, or when an earlier run saved it,
+   * which replaces that file. If it belongs to an attachment or a generated
+   * image, or if this same run has saved it already, the first free number from
+   * 2 on is added.
+   *
+   * @param name - The name that the code gave the file.
+   * @param runNames - The names that this run saved so far, in lower case. The
+   *   new one is added.
+   * @returns The name for the upload.
+   */
   function reserveName(name: string, runNames: Set<string>): string {
     const base = safeFilename(name, mediaTypeFor(name), NAME_SUFFIX_RESERVE);
     let chosen = base;
@@ -129,6 +199,22 @@ export function createCodeExecutionTools({
     return chosen;
   }
 
+  /**
+   * Collects the files for a run.
+   *
+   * It goes from the newest file to the oldest, files saved earlier in this
+   * request included. Of two files with one name only the newer counts. A file
+   * that is too large for the room that is left, or comes after the first 50,
+   * is skipped and named, and the search goes on, since a smaller one may still
+   * fit.
+   *
+   * An upload that no longer exists is left out without a word. One whose file
+   * can't be read is noted in the log with its id. The model isn't told in
+   * either case, and the code runs with the others.
+   *
+   * @returns The files with their content in Base64, newest first, and the
+   *   names of those that didn't fit, oldest first.
+   */
   async function inputs(): Promise<{ files: SandboxFile[]; omitted: string[] }> {
     let remaining = info?.limits.max_input_bytes ?? 100 * 1024 * 1024;
     const selected: SandboxFile[] = [];
@@ -145,6 +231,8 @@ export function createCodeExecutionTools({
         omitted.push(file.name);
         continue;
       }
+      // A file that can't be read is noted by its ID and left out, so that the
+      // code can still run with the others.
       const bytes = await fsp.readFile(uploadPath(file.uploadId)).catch((error) => {
         noteError("sandbox", "reading a stored file for the sandbox failed", error, { id: file.uploadId });
         return null;
@@ -156,6 +244,23 @@ export function createCodeExecutionTools({
     return { files: selected, omitted: omitted.reverse() };
   }
 
+  /**
+   * Saves one file of a run as an upload.
+   *
+   * The type comes from the name. If the name says that it is an image that a
+   * chat can show, the bytes must be of that type. Otherwise the file is kept
+   * as a plain download, so that nothing else is shown as an image. From other
+   * files, text and the number of pages are extracted, unless they are over the
+   * size limit for that. A file whose text can't be read is saved all the same.
+   *
+   * The bytes go to the disk before the database learns of them. If the
+   * database refuses, the file is removed again.
+   *
+   * @param output - The name from the code, and the content in Base64.
+   * @param runNames - The names that this run saved so far.
+   * @returns The file as the chat shows it, with its address.
+   * @throws {Error} When the disk or the database refuses.
+   */
   async function save(
     output: { name: string; data: string },
     runNames: Set<string>,

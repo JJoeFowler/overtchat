@@ -344,6 +344,19 @@ export const models: Translation["models"] = {
     extraParamsTooLarge:
       "Les paramètres d’image supplémentaires doivent faire au maximum 16 Kio.",
   },
+  builtInPrompts: {
+    title: "Instructions propres à l’application",
+    description:
+      "L’application les ajoute à votre prompt système lorsqu’elles s’appliquent. Modifiez-les pour ce modèle, ou videz un champ pour ne rien envoyer. Votre profil, les souvenirs, la longueur de réponse souhaitée, le projet, les skills et la date sont aussi ajoutés.",
+    reset: "Utiliser le texte de l’application",
+    parts: {
+      voice: "Réponses vocales",
+      webSearch: "Recherche web",
+      documents: "Documents",
+      codeExecution: "Exécution de code",
+      images: "Création d’images",
+    },
+  },
   advanced: {
     title: "Avancé",
     description:

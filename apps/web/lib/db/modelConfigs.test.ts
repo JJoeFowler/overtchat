@@ -42,6 +42,7 @@ raw.exec(`
     reasoning_override TEXT,
     system_prompt TEXT,
     provider_options TEXT,
+    built_in_prompts TEXT,
     tool_calling_enabled INTEGER DEFAULT true NOT NULL,
     enabled INTEGER DEFAULT true NOT NULL,
     task_model INTEGER DEFAULT false NOT NULL,

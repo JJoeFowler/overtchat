@@ -32,6 +32,11 @@ export const personalization: Translation["personalization"] = {
       description:
         "Nombre approximatif de mots qu’une réponse devrait au moins contenir quand il y a assez à dire, y compris à l’oral. Mettez 0 pour laisser le modèle décider.",
     },
+    memoryLimit: {
+      title: "Taille de la mémoire",
+      description:
+        "Place dont disposent ensemble votre profil et les souvenirs, en caractères (environ 6 par mot). Tout est envoyé avec chaque message : une mémoire plus grande coûte donc un peu plus à chaque fois.",
+    },
     imageMaxSide: {
       title: "Taille maximale des photos",
       description:

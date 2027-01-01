@@ -16,7 +16,7 @@ import type {
   PublicModelConfig,
 } from "@/lib/model-config/schema";
 import type { ModelRouterInput } from "@/lib/model-config/router";
-import { CLIENT_HEADER, apiError } from "@overtchat/shared";
+import { CLIENT_HEADER, apiError, type BuiltInPromptKey } from "@overtchat/shared";
 import { apiUrl, getApiOrigin } from "@/lib/api-url";
 
 /**
@@ -52,6 +52,28 @@ export const adminModelConfigsQuery = queryOptions({
     return json.modelConfigs;
   },
 });
+
+/**
+ * Loads the app's own instructions, as they are before an administrator rewords
+ * them. The models page shows them where nothing was changed, and puts them
+ * back on request.
+ *
+ * @returns The query with the text for each instruction. It fails for anybody
+ *   but an administrator.
+ */
+export function useBuiltInPrompts() {
+  return useQuery({
+    queryKey: [...modelConfigKeys.adminList(), "built-in-prompts"],
+    queryFn: async (): Promise<Record<BuiltInPromptKey, string>> => {
+      const r = await fetch(apiUrl("/api/model-configs/built-in-prompts"), {
+        headers: adminHeaders(),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return ((await r.json()) as { builtInPrompts: Record<BuiltInPromptKey, string> })
+        .builtInPrompts;
+    },
+  });
+}
 
 export function useAdminModelConfigs() {
   return useQuery(adminModelConfigsQuery);

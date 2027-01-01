@@ -22,23 +22,71 @@ beforeEach(() => {
     INSERT INTO chats (id,user_id,title,kind) VALUES ('chat','owner','Existing','text'), ('legacy','owner','Voice','voice');`);
   raw.prepare("INSERT INTO session (id,token,user_id,expires_at,updated_at) VALUES ('login','token','owner',?,?)").run(Date.now() + 60000, Date.now());
 });
+/**
+ * A chat can have only one call. A call that comes back must not be kept out by
+ * what it left behind, but must not end anybody else's call either.
+ */
 describe("a call that lost its connection", () => {
+  /**
+   * The id of the session comes from the client, so knowing it must not be
+   * enough to end the call of another person.
+   */
   it("replaces its own lease, but nobody else's", () => {
+    // Arrange: a call that holds the chat, so that a second one gets nothing.
     const lost = sessions.claimVoiceSession("chat", "owner", "login")!;
     expect(sessions.claimVoiceSession("chat", "owner", "login")).toBeNull();
+    // Act and Assert: another person names the session, and nothing happens.
     sessions.releaseLostVoiceSession(lost, "chat", "other", "other-login");
     expect(sessions.claimVoiceSession("chat", "owner", "login")).toBeNull();
+    // Act and Assert: its owner does, and can call again.
     sessions.releaseLostVoiceSession(lost, "chat", "owner", "login");
     expect(sessions.claimVoiceSession("chat", "owner", "login")).not.toBeNull();
   });
+  /**
+   * If the connection breaks while the server is answering, the client never
+   * learns the id of its new session, and can't name it. The server has to find
+   * it by itself. The same person may also be in a call in another window,
+   * which must go on.
+   */
   it("also clears a lease whose answer never arrived, but not a call that is in use", () => {
+    // Arrange: a lease that the client doesn't know of, but with somebody
+    // connected to it.
     const unused = sessions.claimVoiceSession("chat", "owner", "login")!;
     const hangUp = events.subscribeVoiceEvents(unused, () => {});
+    // Act and Assert: it is in use, so it stays.
     sessions.releaseLostVoiceSession("long gone", "chat", "owner", "login");
     expect(sessions.claimVoiceSession("chat", "owner", "login")).toBeNull();
+    // Act: nobody is connected any more.
     hangUp();
     sessions.releaseLostVoiceSession("long gone", "chat", "owner", "login");
+    // Assert: now it is cleared.
     expect(sessions.claimVoiceSession("chat", "owner", "login")).not.toBeNull();
+  });
+});
+/**
+ * "The call ended by itself" has six causes on this server alone, and for the
+ * person all look the same. Each is caused here on its own. Catches: a cause without
+ * a name, two with the same one, and a good call that gets one.
+ */
+describe("why a call no longer counts", () => {
+  const inAMinute = () => Date.now() / 1_000 + 60;
+  it.each<[string | null, string]>([
+    [null, ""],
+    ["the call was released", "DELETE FROM voice_sessions"],
+    ["a newer call took the chat", "UPDATE voice_sessions SET id='newer'"],
+    ["the call was not renewed in time", "UPDATE voice_sessions SET expires_at=0"],
+    ["the sign-in ended", "UPDATE session SET expires_at=0"],
+    ["the account may no longer call", "UPDATE user SET banned=1 WHERE id='owner'"],
+  ])("says: %s", (reason, change) => {
+    const id = sessions.claimVoiceSession("chat", "owner", "login")!;
+    if (change) raw.exec(change);
+    expect(sessions.whyVoiceSessionEnded(id, "chat", inAMinute())).toBe(reason);
+    // The log must agree with the check that really ends the call.
+    expect(sessions.getVoicePrincipal(id, "chat", "owner") === null).toBe(reason !== null);
+  });
+  it("says that the ticket has run out", () => {
+    const id = sessions.claimVoiceSession("chat", "owner", "login")!;
+    expect(sessions.whyVoiceSessionEnded(id, "chat", Date.now() / 1_000 - 1)).toBe("the call reached its longest time");
   });
 });
 describe("voice session leases", () => {
@@ -81,7 +129,7 @@ describe("voice session leases", () => {
     for (const chatId of ["chat", "legacy", "new"]) {
       const id = sessions.claimVoiceSession(chatId, "owner", "login");
       expect(id).toBeTruthy();
-      expect(sessions.getVoicePrincipal(id!, chatId, "owner")).toEqual({ id: "owner", role: "admin" });
+      expect(sessions.getVoicePrincipal(id!, chatId, "owner")).toEqual({ id: "owner", role: "admin", reasoningLevel: null });
     }
     expect(raw.prepare("SELECT id,kind FROM chats ORDER BY id").all()).toEqual([{ id: "chat", kind: "text" }, { id: "legacy", kind: "voice" }]);
     expect(raw.prepare("SELECT count(*) AS n FROM messages").get()).toEqual({ n: 0 });

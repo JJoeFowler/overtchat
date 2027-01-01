@@ -13,6 +13,9 @@ const mocks = vi.hoisted(() => ({
   getServerCapability: vi.fn(),
   getVoiceCapability: vi.fn(),
   issueVoiceTicket: vi.fn(),
+  verifyVoiceTicket: vi.fn(),
+  getPrincipal: vi.fn(),
+  setLevel: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -36,11 +39,12 @@ vi.mock("@/lib/voice/capability", () => ({
 }));
 vi.mock("@/lib/voice/ticket", () => ({
   issueVoiceTicket: mocks.issueVoiceTicket,
+  verifyVoiceTicket: mocks.verifyVoiceTicket,
 }));
 
-vi.mock("@/lib/db/voiceSessions", () => ({ claimVoiceSession: mocks.claim, endVoiceSession: mocks.end, releaseLostVoiceSession: mocks.release }));
+vi.mock("@/lib/db/voiceSessions", () => ({ claimVoiceSession: mocks.claim, endVoiceSession: mocks.end, releaseLostVoiceSession: mocks.release, getVoicePrincipal: mocks.getPrincipal, setVoiceReasoningLevel: mocks.setLevel }));
 
-import { DELETE, POST } from "./route";
+import { DELETE, PATCH, POST } from "./route";
 import { collectNotes, expectNote } from "@/lib/diagnostics/collect-notes";
 
 const notes = collectNotes();
@@ -206,4 +210,52 @@ describe("voice session", () => {
     expect(mocks.issueVoiceTicket).not.toHaveBeenCalled();
   });
 
+});
+
+/**
+ * How hard the model thinks can be changed while talking. The ticket is signed
+ * and can't change, so the server has to store the level with the call.
+ */
+describe("the level of thinking during a call", () => {
+  /**
+   * Asks for a new level the way a client does.
+   *
+   * @param body - What is sent, also something impossible.
+   * @returns The route's answer.
+   */
+  const patch = (body: unknown) =>
+    PATCH(new Request("http://app.test/api/voice/session", {
+      method: "PATCH",
+      headers: { "X-OvertChat-Voice-Ticket": "ticket" },
+      body: JSON.stringify(body),
+    }));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getSession.mockResolvedValue({ user: { id: "user-1" } });
+    mocks.verifyVoiceTicket.mockReturnValue({ sessionId: "voice", chatId: "chat-1", userId: "user-1" });
+    mocks.getPrincipal.mockReturnValue({});
+  });
+
+  /** Without it, the button would do nothing until the next call. */
+  it("is kept for the next answers", async () => {
+    // Act and Assert: it is stored under the call that the ticket names.
+    expect((await patch({ reasoningLevel: "high" })).status).toBe(204);
+    expect(mocks.setLevel).toHaveBeenCalledWith("voice", "high");
+    expectNote(notes, "voice", "thinking level changed", { sessionId: "voice", level: "high" });
+  });
+
+  /**
+   * A ticket alone must not be enough, since it travels to another service. A
+   * level that no model knows would make the next answers fail.
+   */
+  it("isn't changed by another person, after the call, or to something unknown", async () => {
+    // Act and Assert: one after the other, only one thing is wrong each time.
+    mocks.getSession.mockResolvedValueOnce({ user: { id: "user-2" } });
+    expect((await patch({ reasoningLevel: "high" })).status).toBe(401);
+    mocks.getPrincipal.mockReturnValueOnce(undefined);
+    expect((await patch({ reasoningLevel: "high" })).status).toBe(401);
+    expect((await patch({ reasoningLevel: "enormous" })).status).toBe(400);
+    expect(mocks.setLevel).not.toHaveBeenCalled();
+  });
 });

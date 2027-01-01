@@ -30,6 +30,11 @@ export const personalization: Translation["personalization"] = {
       description:
         "話すことが十分にある場合に、返信に含めるおおよその最小単語数です。音声での返信にも適用されます。0にするとモデルに任せます。",
     },
+    memoryLimit: {
+      title: "メモリのサイズ",
+      description:
+        "プロフィールとメモリを合わせた容量です（英数字1文字を1、日本語1文字を約3と数えます）。すべてが毎回のメッセージと一緒に送られるため、大きくすると費用が少し増えます。",
+    },
     imageMaxSide: {
       title: "写真のサイズ上限",
       description:

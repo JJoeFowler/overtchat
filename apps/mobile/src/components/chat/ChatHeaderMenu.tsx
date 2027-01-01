@@ -9,15 +9,29 @@ import { useMeasuredPopoverAnchor } from "@/components/ui/useMeasuredPopoverAnch
 import { useTheme } from "@/lib/theme";
 
 /**
- * Header kebab for the open chat: pin, share, rename, move, delete. The
+ * Header kebab for the open chat: pin, share, copy, rename, move, delete. The
  * button stays mounted on an unsaved chat (greyed out) so the header does not
  * reflow once the first response lands.
+ *
+ * The menu closes itself; what an action does is up to the caller, which shares
+ * it with the drawer's rows.
+ *
+ * @param title - The chat's title, shown at the top of the menu.
+ * @param pinPending - Whether a pin is on its way to the server.
+ * @param pinningSupported - Whether the server knows pins. Older ones don't,
+ *   and then the row is missing.
+ * @param copyable - Whether the server can give a chat as Markdown. Older ones
+ *   can't, and then the row is missing.
+ * @param disabled - Whether the whole menu is locked, as in a chat that isn't
+ *   saved yet.
+ * @param disabledActions - Rows that are shown but can't be used now.
  */
 export function ChatHeaderMenu({
   title,
   pinned,
   pinPending,
   pinningSupported,
+  copyable,
   disabled,
   disabledActions,
   onSelect,
@@ -26,6 +40,7 @@ export function ChatHeaderMenu({
   pinned: boolean;
   pinPending: boolean;
   pinningSupported: boolean;
+  copyable: boolean;
   disabled: boolean;
   disabledActions: readonly ChatRowAction[];
   onSelect: (action: ChatRowAction) => void;
@@ -54,6 +69,7 @@ export function ChatHeaderMenu({
         pinned={pinned}
         pinPending={pinPending}
         pinningSupported={pinningSupported}
+        copyable={copyable}
         shareable
         disabledActions={disabledActions}
         onClose={menu.close}

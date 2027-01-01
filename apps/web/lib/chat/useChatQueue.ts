@@ -9,6 +9,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   ChatMessageQueue,
   getChatQueueStore,
+  imageOptionsFromMetadata,
+  imageRequestMetadata,
   type ChatGenerationCoordinator,
   type QueuedChatMessage,
 } from "@overtchat/shared";
@@ -18,12 +20,21 @@ import { getApiOrigin } from "@/lib/api-url";
 /**
  * A queued draft as the user message the chat sends. It keeps the draft's id,
  * so a draft the transcript already shows becomes the sent message in place.
+ *
+ * A request for a picture is also written into the message itself. It otherwise
+ * stands only in the request's body, which is gone if sending fails, and "Send
+ * again" would then ask for words.
+ *
+ * @param message - The draft, with the body of its request.
+ * @returns The message for the chat.
  */
 export function queuedUserMessage(message: QueuedChatMessage): UIMessage {
+  const metadata = imageRequestMetadata(imageOptionsFromMetadata(message.body));
   return {
     id: message.id,
     role: "user",
     parts: [...message.files, { type: "text", text: message.text }],
+    ...(metadata ? { metadata } : {}),
   };
 }
 

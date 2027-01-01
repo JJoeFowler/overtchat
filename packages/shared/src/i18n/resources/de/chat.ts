@@ -15,6 +15,11 @@ export const chat = {
     scheduledTitle: "Gestartet durch die geplante Aufgabe „{{name}}“",
     scheduledLabel: "Geplante Aufgabe: {{name}}",
   },
+  effort: {
+    label: "Wie gründlich es nachdenkt",
+    instant: "Sofort",
+    nextCall: "Die neue Stufe gilt ab dem nächsten Anruf.",
+  },
   composer: {
     resumeVoicePlaceholder: "Sprachunterhaltung fortsetzen",
     replyPlaceholder: "Antworten…",
@@ -180,6 +185,9 @@ export const chat = {
     closeShortcut: "Schließen (Esc)",
   },
   messages: {
+    sendAgain: "Erneut senden",
+    sendAgainTitle: "Diese Nachricht erneut senden?",
+    sendAgainDescription: "Die Antworten und Nachrichten danach werden entfernt und neu geschrieben.",
     loadingEarlier: "Frühere Nachrichten werden geladen",
     loadEarlier: "Frühere Nachrichten laden",
     scrollToBottom: "Nach unten scrollen",
@@ -1026,6 +1034,9 @@ export const chat = {
       contextWindow: "Kontextfenster",
     },
     actions: {
+      copied: "Chat kopiert",
+      copyFailed: "Chat konnte nicht kopiert werden",
+      copyWhileReplying: "Warte, bis die Antwort fertig ist, und kopiere dann erneut.",
       renamed: "Umbenannt",
       renameTitle: "Chat umbenennen",
       renameFailed: "Chat konnte nicht umbenannt werden",

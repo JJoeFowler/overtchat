@@ -16,6 +16,11 @@ export const chat: Translation["chat"] = {
     scheduledTitle: "由定时任务“{{name}}”启动",
     scheduledLabel: "定时任务：{{name}}",
   },
+  effort: {
+    label: "思考深度",
+    instant: "即时",
+    nextCall: "新的思考深度将从下次通话开始生效。",
+  },
   composer: {
     resumeVoicePlaceholder: "恢复语音以继续",
     replyPlaceholder: "回复…",
@@ -172,6 +177,9 @@ export const chat: Translation["chat"] = {
     closeShortcut: "关闭（Esc）",
   },
   messages: {
+    sendAgain: "重新发送",
+    sendAgainTitle: "重新发送这条消息？",
+    sendAgainDescription: "其后的回复和消息将被删除并重新生成。",
     loadingEarlier: "正在加载较早的消息",
     loadEarlier: "加载较早的消息",
     scrollToBottom: "滚动到底部",
@@ -936,6 +944,9 @@ export const chat: Translation["chat"] = {
       contextWindow: "上下文窗口",
     },
     actions: {
+      copied: "已复制对话",
+      copyFailed: "无法复制对话",
+      copyWhileReplying: "请等待回复完成后再复制。",
       renamed: "已重命名",
       renameTitle: "重命名对话",
       renameFailed: "无法重命名对话",

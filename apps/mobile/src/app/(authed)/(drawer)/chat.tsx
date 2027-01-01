@@ -33,6 +33,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  Alert,
   ActivityIndicator,
   AppState,
   Keyboard,
@@ -73,7 +74,6 @@ import { DocumentViewerProvider } from "@/components/chat/DocumentViewerContext"
 import { MiniSpeechPlayer } from "@/components/chat/MiniSpeechPlayer";
 import {
   ModelPickerSheet,
-  reasoningLabel,
   reasoningOptionsForControls,
   type ModelPickerSheetRef,
 } from "@/components/chat/ModelPickerSheet";
@@ -83,7 +83,8 @@ import { useCapabilities } from "@/lib/queries/capabilities";
 import { useSettingsQuery } from "@/lib/queries/settings";
 import type { AvailableMcpServer } from "@overtchat/shared/admin-settings";
 import { useChatUsageSummary } from "@/lib/chat/useChatUsageSummary";
-import { imageOptionsFromMetadata, type ImageGenerationOptions } from "@overtchat/shared";
+import { imageOptionsFromMetadata, imageRequestMetadata, imageRequestOf, type ImageGenerationOptions } from "@overtchat/shared";
+import { effortOrder } from "@/lib/chat/effort";
 import { useAttachments, type PickedFile } from "@/lib/chat/useAttachments";
 import { pickedImage } from "@/lib/chat/pickedImage";
 import { useChatSession } from "@/lib/chat/session";
@@ -154,6 +155,33 @@ export default function ChatScreen() {
 /** How long a chat may take to load before the wait is shown. */
 const GATE_SPINNER_DELAY_MS = 200;
 
+/**
+ * Decides what the chat screen shows while its messages load: a blank page, an
+ * error with a button, or the chat itself.
+ *
+ * The copy on the phone is shown at once, although the server may know more.
+ * `seed` counts how often the messages had to be replaced since: `nextChatSeed`
+ * compares the copy with the server's answer, and a new round tells
+ * `ChatSurface` to take it. Until the server has answered, the chat can only be
+ * read.
+ *
+ * A chat with a call that goes on without its screen is the exception. Its End
+ * button is needed at once, so it opens without waiting for the messages, even
+ * if loading them fails, unless the chat is gone. If it started empty, the
+ * first messages count as a round of their own. Both facts are taken once, when
+ * the screen opens, as they describe its beginning.
+ *
+ * If the server no longer has the chat, its copy is deleted and the error
+ * shown. If it only can't be reached, the copy stays readable, with the error
+ * above the message box. The wait shows a spinner after 0.2 seconds only,
+ * because the copy is usually faster and a spinner would just flicker.
+ *
+ * @param chatId - The chat. The caller gives this component a new key for each
+ *   one, so no state is carried over from another chat.
+ * @param isNew - Whether the server doesn't know it yet. Nothing is loaded
+ *   then.
+ * @param newChatProjectId - The project a new chat belongs to, or null.
+ */
 function ChatGate({
   chatId,
   isNew,
@@ -262,6 +290,35 @@ function ChatGate({
   );
 }
 
+/**
+ * The open chat. It connects the messages, the message box, the header, the
+ * sheets, the queue, reading aloud and calls, which each live in a hook or
+ * component of their own, and decides when which of them may act. The rules
+ * stand beside the code; this is the overview.
+ *
+ * **Three states lock things.** `held` means that the server's messages aren't
+ * taken over yet: nothing can be sent or changed. `streaming` means that a
+ * reply is being written: a message goes into the queue. `voice.busy` means a
+ * call: typed text goes to the call, and changing old messages is locked, as is
+ * adding files, for which the sheet says why.
+ *
+ * **What happens, in order, when a chat opens:**
+ *
+ * 1. It starts with the messages it was given, perhaps from the phone's copy.
+ * 2. If the server's answer differs, a new `seedRound` replaces them.
+ * 3. Then a reply that is still running is looked for, and read on.
+ *
+ * **The header** is made again when something in it changes. The chip with the
+ * costs stands on the left with the project's name. Beside "New chat", a tap
+ * that misses it would leave the chat.
+ *
+ * **The handlers** for the list and the message box keep their identity through
+ * `useStableEvent`, so that each new word of a reply doesn't redraw everything.
+ *
+ * @param initialMessages - The messages to begin with; undefined for a new
+ *   chat, or one whose call goes on.
+ * @param initialModelId - The model that this chat used last.
+ */
 function ChatSurface({
   initialModelId,
   initialMcpServerIds,
@@ -348,6 +405,7 @@ function ChatSurface({
   const imageCapability = capabilitiesData?.capabilities.images;
   const [chatPersisted, setChatPersisted] = useState(!isNew);
   const pinningSupported = capabilitiesData?.capabilities.chatPinning === true;
+  const copyable = capabilitiesData?.capabilities.chatMarkdownExport === true;
   const forkingSupported = capabilitiesData?.capabilities.chatForking === true;
   // A chat follows the MCP servers the user has on in their settings until
   // they switch one here. The chat then keeps its own list, which the next
@@ -383,7 +441,7 @@ function ChatSurface({
   );
   const scheduledTaskName = chatList?.find((c) => c.id === chatId)?.scheduledTaskName;
   const chatActions = useChatActions();
-  const { openRename, togglePin, openMove, openDeleteConfirm } = chatActions;
+  const { copyChat, openRename, togglePin, openMove, openDeleteConfirm } = chatActions;
   const [shareOpen, setShareOpen] = useState(false);
   const webSearchEnabled = useWebSearchEnabled();
   const openuiEnabled = useOpenUIEnabled();
@@ -438,6 +496,8 @@ function ChatSurface({
         setContextStatus(part.data);
       }
     },
+    // A reply that failed is noted without its text, and the temporary line of
+    // a compaction is taken away. `error` stays set and is shown below.
     onError: (error) => {
       noteErrorKind("chat", "a reply failed", error);
       setContextStatus(null);
@@ -449,6 +509,11 @@ function ChatSurface({
         ),
       );
     },
+    // Runs after every reply, in this order: the temporary line of a compaction
+    // goes, and the lists of tasks and memories are read again if the reply
+    // changed them. A reply that was stopped ends here. For any other, it is
+    // counted for the rating. One that is complete gets the phone's time. Then
+    // the chat list, the messages and the costs are read again.
     onFinish: ({ message, isAbort, isError, isDisconnect }) => {
       setMessages((current) =>
         current.filter(
@@ -477,6 +542,11 @@ function ChatSurface({
     },
   });
 
+  /**
+   * Reads everything again after the server has saved something that this
+   * screen didn't receive as an ordinary reply: one whose end was taken from
+   * the server's record, or the messages of a call.
+   */
   const handleGenerationSettled = useCallback(() => {
     setHasSavedHistory(true);
     setChatPersisted(true);
@@ -484,6 +554,10 @@ function ChatSurface({
     void qc.invalidateQueries({ queryKey: queryKeys.chatMessages(chatId) });
     void qc.invalidateQueries({ queryKey: queryKeys.chatUsage(chatId) });
   }, [chatId, qc]);
+  /**
+   * The speaking times of a call are part of the chat's usage and are saved
+   * after its messages. So the numbers in the header are read once more then.
+   */
   const handleSpeakingSaved = useCallback(() => {
     void qc.invalidateQueries({ queryKey: queryKeys.chatUsage(chatId) });
   }, [chatId, qc]);
@@ -512,6 +586,7 @@ function ChatSurface({
   const held = awaitingServer || taken !== seedRound;
   useEffect(() => {
     if (taken === seedRound) return;
+    // Messages that both sides know stand where the server has them.
     const answer = initialMessages ?? [];
     // What was said in a call since the server was asked is not in its answer.
     setMessages((current) => voice.busy
@@ -563,6 +638,10 @@ function ChatSurface({
     generation,
   });
 
+  /**
+   * Stops the reply, and the queue with it, or the next waiting message would
+   * go out at once. A failure is noted and shown.
+   */
   const handleStop = useCallback(() => {
     chatQueue.queue.pause();
     void generation
@@ -573,6 +652,7 @@ function ChatSurface({
       });
   }, [generation, chatQueue.queue]);
 
+  // From the moment of sending on, before the first word.
   const streaming = status === "streaming" || status === "submitted";
   // Tool call whose document version the viewer shows.
   const [documentTarget, setDocumentTarget] = useState<string | null>(null);
@@ -594,6 +674,8 @@ function ChatSurface({
   const storedReasoningLevel = selectedId
     ? reasoningLevels[selectedId]
     : undefined;
+  // The level saved on this phone for this model, if the model still offers it.
+  // Otherwise the model's own default, or "default" if it names none.
   const reasoningLevel: ChatReasoningLevel =
     storedReasoningLevel !== "default" &&
     modelSupportsChatReasoningLevel(
@@ -602,10 +684,10 @@ function ChatSurface({
     )
       ? storedReasoningLevel
       : (reasoningControls?.defaultLevel ?? "default");
-  const thinkingLevelLabel =
-    reasoningOptionsForControls(reasoningControls).length > 1
-      ? reasoningLabel(reasoningLevel, t)
-      : undefined;
+  const effortLevels = effortOrder(reasoningOptionsForControls(reasoningControls));
+  // Pictures, web searches and cards are tools, so each needs a model that can
+  // call tools. Pictures also need the server to offer them, and searches the
+  // switch in the settings.
   const imageAvailable = Boolean(imageCapability?.available && modelSupportsToolCalling(selectedModel));
   const searchAvailable =
     webSearchEnabled && modelSupportsToolCalling(selectedModel);
@@ -617,6 +699,9 @@ function ChatSurface({
   const voiceCapability = capabilitiesData?.capabilities.voice;
   const voiceInstalled = Boolean(voiceCapability?.installed);
   const [editingId, setEditingId] = useState<string | null>(null);
+  // A rating is only asked for while the person is looking at a finished reply:
+  // this screen is in front, and nobody types, speaks, edits, reads a document
+  // or waits for a queued message.
   useStoreReviewPrompt(
     Math.max(0, ...Object.values(finishedTimes)),
     focused &&
@@ -627,6 +712,9 @@ function ChatSurface({
       !documentTarget &&
       chatQueue.messages.length === 0,
   );
+  // Whether the button for a call may show at all. It gives way to whatever a
+  // call would lose: an edit, a waiting message, or a switch for a picture, a
+  // search or cards.
   const voiceEligible = Boolean(
     !held &&
       !editingId &&
@@ -635,6 +723,9 @@ function ChatSurface({
       !openuiRequested &&
       chatQueue.messages.length === 0,
   );
+  // Whether the button works. If not, it is grey, and a tap says why: the app
+  // is too old for calls, there is no model, or what the server says is
+  // missing. The first of these that applies is told.
   const voiceAvailable = Boolean(
     voice.available &&
       voiceCapability?.available &&
@@ -685,14 +776,19 @@ function ChatSurface({
     (action: ChatRowAction) => {
       Keyboard.dismiss();
       if (action === "share") setShareOpen(true);
+      else if (action === "copy") void copyChat(chatItem);
       else if (action === "rename") openRename(chatItem);
       else if (action === "pin" || action === "unpin") togglePin(chatItem);
       else if (action === "move") openMove(chatItem);
-      else openDeleteConfirm(chatItem);
+      else if (action === "delete") openDeleteConfirm(chatItem);
     },
-    [openRename, togglePin, openMove, openDeleteConfirm, chatItem],
+    [copyChat, openRename, togglePin, openMove, openDeleteConfirm, chatItem],
   );
 
+  /**
+   * Takes a picture and adds it to the message. Without the permission, a
+   * message says so.
+   */
   const pickFromCamera = useCallback(async () => {
     addSheetRef.current?.dismiss();
     const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -708,6 +804,10 @@ function ChatSurface({
     void addFiles(result.assets.map(pickedImage));
   }, [addFiles]);
 
+  /**
+   * Adds pictures from the phone's library. Without the permission, a message
+   * says so.
+   */
   const pickFromPhotos = useCallback(async () => {
     addSheetRef.current?.dismiss();
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -727,6 +827,10 @@ function ChatSurface({
     void addFiles(result.assets.map(pickedImage));
   }, [addFiles]);
 
+  /**
+   * Adds files to the message: documents, text, pictures and ZIP files. The
+   * system's picker is asked for these kinds only. Closing it changes nothing.
+   */
   const pickFromFiles = useCallback(async () => {
     addSheetRef.current?.dismiss();
     const result = await DocumentPicker.getDocumentAsync({
@@ -754,11 +858,18 @@ function ChatSurface({
     void addFiles(picked);
   }, [addFiles]);
 
+  /**
+   * Opens what was chosen in the sheet for adding files. If the phone can't open
+   * it, that is noted with the kind and shown.
+   */
   const onPickTool = useCallback(
     (tool: "camera" | "photos" | "files") => {
-      if (tool === "camera") void pickFromCamera();
-      else if (tool === "photos") void pickFromPhotos();
-      else void pickFromFiles();
+      const pick = { camera: pickFromCamera, photos: pickFromPhotos, files: pickFromFiles }[tool];
+      // Closing it without a choice is no error. This is a phone that can't open it.
+      pick().catch((error) => {
+        noteErrorKind("uploads", "could not open the camera or the files", error, { from: tool });
+        toastError(i18n.t("chat.mobile.pickerFailed"), i18n.t("chat.errors.tryAgain"));
+      });
     },
     [pickFromCamera, pickFromPhotos, pickFromFiles],
   );
@@ -854,8 +965,9 @@ function ChatSurface({
             pinned={!!chatItem.pinned}
             pinPending={chatActions.pinPending}
             pinningSupported={pinningSupported}
+            copyable={copyable}
             disabled={!chatPersisted}
-            disabledActions={streaming || voice.busy ? ["share", "delete"] : []}
+            disabledActions={streaming || voice.busy ? ["share", "copy", "delete"] : []}
             onSelect={onHeaderAction}
           />
         </View>
@@ -872,6 +984,7 @@ function ChatSurface({
     chatItem,
     chatActions.pinPending,
     pinningSupported,
+    copyable,
     chatPersisted,
     streaming,
     voice.busy,
@@ -879,6 +992,27 @@ function ChatSurface({
     t,
   ]);
 
+  /**
+   * Puts together what goes with every request to the server, beside the
+   * messages.
+   *
+   * - `modelConfigId`, `reasoningLevel`: the model and how hard it thinks. The
+   *   level is left out for a model without levels.
+   * - `webSearchEnabled`, `openuiEnabled`: whether the model may search or
+   *   answer with cards by itself.
+   * - `forceSearch`, `forceOpenUI`: whether it has to, this time. Both are
+   *   dropped if this model can't.
+   * - The ones ending in "Supported": what this app can show, so that the
+   *   server doesn't offer more to an older one.
+   * - `clientRequestId`: a new number for each request.
+   *
+   * @param action - What is asked for, such as a new message, an edit or
+   *   another answer.
+   * @param forceSearch - Whether to search this time.
+   * @param imageRequest - The size and quality, if a picture is asked for. It
+   *   is dropped if the server or the model can't make one.
+   * @param forceOpenUI - Whether to answer with a card this time.
+   */
   function requestBody(
     action: ChatRequestAction,
     forceSearch = false,
@@ -928,6 +1062,11 @@ function ChatSurface({
     lastErrorRef.current = error;
   }, [error]);
 
+  /**
+   * Reads the messages again after the list was pulled down. During a call it
+   * does nothing, also if the call only began while the answer was on its way,
+   * as the messages said in it would disappear. A failure is shown.
+   */
   async function onRefreshMessages() {
     if (isNew || voice.busy) return;
     const res = await refreshMessages();
@@ -936,6 +1075,26 @@ function ChatSurface({
       setMessages(res.data.messages);
   }
 
+  /**
+   * Takes what the person sends, and decides where it goes: into the call, to
+   * the server at once if it is "/compact", or into the queue, which sends it
+   * right away when nothing else is running.
+   *
+   * In a call, nothing typed is a command: "/compact" is said like any text.
+   * Otherwise "/compact" does nothing during a reply, without a model or in an
+   * empty chat. With the first message, a new chat is put into the drawer's
+   * list at once, without a title, because the list itself is only read again
+   * after the reply. The switches for search, cards and pictures apply to one
+   * message, so they go back afterwards. A button in a card uses none of them
+   * and leaves them as they are.
+   *
+   * @param text - The text.
+   * @param files - The attached files. A call can't take any.
+   * @param openuiAction - The card's action, if a button in one sent this.
+   * @returns False if it wasn't taken and has to stay in the box. In a call, a
+   *   promise of whether the call took it. A "/compact" that can't start now
+   *   returns nothing; the box keeps such a command back before it gets here.
+   */
   function handleSubmit(text: string, files: FileUIPart[], openuiAction?: OpenUIAction) {
     if (held) return false;
     if (voice.busy) return files.length ? false : voice.sendMessage(text);
@@ -987,6 +1146,11 @@ function ChatSurface({
     }
   }
 
+  /**
+   * Has the model go on with its last reply, one that was cut off. Only the
+   * newest message can be continued, and nothing happens while the chat is
+   * held, in a call, during a reply or without a model.
+   */
   function handleContinue(messageId: string) {
     if (held || voice.busy || streaming || !configured || messages.at(-1)?.id !== messageId) return;
     setContextStatus(null);
@@ -996,6 +1160,11 @@ function ChatSurface({
     });
   }
 
+  /**
+   * Asks for another answer in place of this one, under the same conditions as
+   * `handleContinue`, but for any reply. If the old one was a picture that had
+   * been asked for, the new one is too.
+   */
   function handleRegenerate(messageId: string) {
     if (held || voice.busy || streaming || !configured) return;
     setLocalAnchorRequestKey((key) => key + 1);
@@ -1014,6 +1183,12 @@ function ChatSurface({
     });
   }
 
+  /**
+   * Makes a new chat from the messages up to this one, and opens it. A failure
+   * is noted and shown, and the old chat stays open.
+   *
+   * @param messageId - The last message to take along.
+   */
   function handleFork(messageId: string) {
     if (held || voice.busy || streaming || !chatPersisted || forkChat.isPending) return;
     forkChat.mutate(
@@ -1040,6 +1215,13 @@ function ChatSurface({
       connections.some((connection) => connection.workspaces.length > 0),
   });
 
+  /**
+   * Hands the conversation to an agent. `handingOff` lets only one through at a
+   * time, since it takes a moment and shows nothing until the screen changes.
+   * An unexpected failure is noted and shown.
+   *
+   * @param messageId - The last message to take along.
+   */
   function handleHandOff(messageId: string) {
     if (held || voice.busy || streaming || !chatPersisted || handingOff.current) return;
     handingOff.current = true;
@@ -1056,6 +1238,14 @@ function ChatSurface({
       });
   }
 
+  /**
+   * Loads the agents anew, takes the one that was used last, and opens the
+   * new-session screen with the conversation as its history. The history
+   * travels as a saved draft, because it is far too long for an address.
+   *
+   * It stops with a message if the agents can't be loaded, which is also noted,
+   * if there are none, if the message is gone, or if the draft can't be saved.
+   */
   async function startHandOff(messageId: string) {
     let connections: Awaited<ReturnType<typeof fetchAgentConnections>>;
     try {
@@ -1122,6 +1312,20 @@ function ChatSurface({
     });
   }
 
+  /**
+   * Sends a message in place of an earlier one. The server drops that message
+   * and everything after it, and answers anew.
+   *
+   * The server is told which message stands before the changed one, so that it
+   * can find the place even if it doesn't know the old message, for example
+   * because sending it failed. A request for a picture stays one. The message
+   * says so again, because the new one replaces the old one together with what
+   * it carried, and this attempt can fail too.
+   *
+   * @param messageId - The message to replace.
+   * @param text - The new text.
+   * @param files - The files that remain.
+   */
   function handleSaveEdit(
     messageId: string,
     text: string,
@@ -1133,13 +1337,20 @@ function ChatSurface({
     if (!trimmed && files.length === 0) return;
     Keyboard.dismiss();
     setLocalAnchorRequestKey((key) => key + 1);
+    const index = messages.findIndex((message) => message.id === messageId);
+    const imageRequest = imageRequestOf(messages, messageId);
     sendMessage(
-      { text: trimmed, files, messageId },
+      { text: trimmed, files, messageId, metadata: imageRequestMetadata(imageRequest) },
       {
-        body: requestBody({
-          type: "edit",
-          targetUserMessageId: messageId,
-        }),
+        body: requestBody(
+          {
+            type: "edit",
+            targetUserMessageId: messageId,
+            previousMessageId: messages[index - 1]?.id ?? null,
+          },
+          false,
+          imageRequest,
+        ),
       },
     );
   }
@@ -1147,12 +1358,15 @@ function ChatSurface({
   // Handlers for the message list and the composer. Each keeps one identity, so
   // an update to the reply being written does not redraw every other message
   // and the composer along with it.
+  // The button beside an error.
   const reconnect = useStableEvent(() => {
     if (voice.busy || streaming) return;
     // The reply may have gone on without this screen: join it, or take what
     // it left.
     lookForReply();
   });
+  // Reading aloud and a call can't both use the sound, so in a call a message
+  // says to end it first.
   const playMessage = useStableEvent(async (id: string, text: string) => {
     if (voice.busy) {
       toastError(i18n.t("chat.mobile.voice.endBeforePlayback"));
@@ -1166,11 +1380,33 @@ function ChatSurface({
     [speechActiveId, speechStatus, playMessage],
   );
   const refreshNow = useStableEvent(onRefreshMessages);
+  // A message only offers "Edit" while it can be sent. That can end while the
+  // menu is open, so a tap that comes too late is ignored here.
   const startEdit = useStableEvent((id: string) => {
     if (!held && !voice.busy && !streaming) setEditingId(id);
   });
   const cancelEdit = useStableEvent(() => setEditingId(null));
-  const saveEdit = useStableEvent(handleSaveEdit);
+  /**
+   * Sends one of the person's messages again, changed or not. Everything after
+   * it is replaced. If later messages would be lost, the person is asked first,
+   * and after "Cancel" a changed message stays open with its text. For the last
+   * message only its own answer is replaced, which is what was asked for, so it
+   * goes out at once.
+   *
+   * Does nothing before the server's messages are taken over, during a call,
+   * while a reply is being written, or without a usable model.
+   */
+  const sendAgain = useStableEvent((messageId: string, text: string, files: FileUIPart[]) => {
+    if (held || voice.busy || streaming || !configured) return;
+    const send = () => handleSaveEdit(messageId, text, files);
+    // Only the last message can be sent again without losing a later one.
+    const isLast = messages.findLast((message) => message.role === "user")?.id === messageId;
+    if (isLast) return send();
+    Alert.alert(t("chat.messages.sendAgainTitle"), t("chat.messages.sendAgainDescription"), [
+      { text: t("common.actions.cancel"), style: "cancel" },
+      { text: t("chat.messages.sendAgain"), style: "destructive", onPress: send },
+    ]);
+  });
   const regenerateMessage = useStableEvent(handleRegenerate);
   const continueMessage = useStableEvent(handleContinue);
   const forkMessage = useStableEvent(handleFork);
@@ -1178,10 +1414,19 @@ function ChatSurface({
   const submitOpenUIAction = useStableEvent((action: OpenUIAction) =>
     handleSubmit(action.message, [], action),
   );
+  // A picture taken as a start is attached, and the next message asks for a
+  // picture.
   const referenceImage = useStableEvent((file: FileUIPart) => {
     addReference(file);
     setImageOptions({ size: "auto", quality: "auto" });
   });
+  /**
+   * Changes the model. The switches for one message go back, since the new
+   * model may not have those tools.
+   *
+   * A call is made for one model, so it is ended first, and the model only
+   * changes if it did end. The switch for cards stays as it is then.
+   */
   const selectModel = useStableEvent((modelId: string) => {
     if (voice.busy) {
       void voice.end("changed the model").then((ended) => {
@@ -1199,21 +1444,28 @@ function ChatSurface({
     setSelectedId(modelId);
     setPicked((current) => ({ ...current, model: true }));
   });
+  /**
+   * Saves the level of thinking for this model, on this phone. In a call, the
+   * new level goes to the call too, which goes on and uses it from its next
+   * answer.
+   */
   const selectReasoningLevel = useStableEvent((level: Parameters<typeof setReasoningLevel>[1]) => {
     if (!selectedId) return;
-    if (voice.busy) {
-      void voice.end("changed the thinking level").then((ended) => {
-        if (ended) setReasoningLevel(selectedId, level);
-      });
-      return;
-    }
     setReasoningLevel(selectedId, level);
+    // A call goes on, and thinks at the new level from its next answer.
+    if (voice.busy) void voice.setReasoningLevel(level);
   });
   const submit = useStableEvent(handleSubmit);
   const stopSpeech = useStableEvent(() => speech.stop());
   const endVoice = useStableEvent(() => {
     void voice.end("pressed End in the chat");
   });
+  /**
+   * Starts a call with the chosen model, after stopping what is read aloud.
+   * Nothing happens while the chat is held, without a model, during a reply or
+   * another call, or with files or queued messages waiting, which a call
+   * couldn't take along.
+   */
   const startVoice = useStableEvent(() => {
     if (
       held ||
@@ -1308,7 +1560,9 @@ function ChatSurface({
           onRefresh={isNew || voice.busy ? undefined : refreshNow}
           onStartEdit={startEdit}
           onCancelEdit={cancelEdit}
-          onSaveEdit={saveEdit}
+          onSaveEdit={sendAgain}
+          onSendAgain={sendAgain}
+          canResend={!held && !voice.busy && !streaming && configured}
           onOpenUIAction={
             !held && !voice.busy && !streaming && configured && chatQueue.messages.length === 0
               ? submitOpenUIAction
@@ -1390,7 +1644,9 @@ function ChatSurface({
             modelIconId={
               selectedModel?.modelIconId ?? selectedModel?.providerIconId
             }
-            thinkingLevelLabel={thinkingLevelLabel}
+            effortLevels={effortLevels}
+            effort={reasoningLevel}
+            onEffortChange={selectReasoningLevel}
             attachments={attachments}
             attachmentMeta={attachmentMeta}
             uploading={uploading}

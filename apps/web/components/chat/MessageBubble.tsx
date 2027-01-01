@@ -22,6 +22,7 @@ import {
   GitBranch,
   Loader2,
   Pencil,
+  RefreshCw,
   RotateCcw,
   Play,
   Square,
@@ -97,6 +98,34 @@ function CodeFileElement(props: Record<string, unknown>) {
   );
 }
 
+/**
+ * One message of a chat. The person's messages are drawn here, and a reply is
+ * passed on to AssistantBubble.
+ *
+ * @remarks
+ * A message of the person shows its attachments, its quotes and its text, with
+ * buttons to copy, edit and send again. While it is edited, a form takes its
+ * place.
+ *
+ * **Sending again** does the same as editing without a change: the server
+ * replaces the message and removes everything after it. In both cases the
+ * person is asked first if that would remove later messages. After "Cancel" a
+ * changed message stays open with its new words, so that nothing is lost there
+ * either. An edit that leaves neither text nor files sends nothing.
+ *
+ * Without `onEdit` neither button is shown. The parent leaves it out while a
+ * reply is being written and during a call. A form that is already open then
+ * stays open with its words, and can't be sent until `onEdit` is back.
+ *
+ * @param props.streaming - Whether this message is still being written.
+ * @param props.canAct - Whether the buttons can be used now.
+ * @param props.readOnly - For a shared chat: reading and copying only.
+ * @param props.onEdit - Sends the message again, with its id, text and files.
+ * @param props.isLastUserMessage - Whether no later message of the person would
+ *   be lost by sending this one again. False by default, which asks.
+ * @param props.speech - The page's one shared player for reading aloud.
+ * @param props.stats - The reply's numbers; null when unknown.
+ */
 export function MessageBubble({
   message,
   streaming,
@@ -114,6 +143,7 @@ export function MessageBubble({
   codeFiles,
   replacedEmails,
   onEdit,
+  isLastUserMessage = false,
   speech,
   showStats,
   stats,
@@ -140,6 +170,7 @@ export function MessageBubble({
   /** Emails a model wrote that a later version in the conversation replaced. */
   replacedEmails?: ReadonlySet<string>;
   onEdit?: (id: string, text: string, files: FileUIPart[]) => void;
+  isLastUserMessage?: boolean;
   speech?: ReturnType<typeof useSpeech>;
   showStats: boolean;
   stats: MessageStats | null;
@@ -153,19 +184,29 @@ export function MessageBubble({
     const files = message.parts.filter(
       (p): p is Extract<typeof p, { type: "file" }> => p.type === "file",
     );
+    /**
+     * Asks before later messages are lost. Sending an older message again,
+     * changed or not, removes everything after it, for good. For the last
+     * message only its own reply is replaced, which is what the person wants,
+     * so there is no question.
+     *
+     * @returns Whether to go on.
+     */
+    const mayReplaceLater = () =>
+      isLastUserMessage ||
+      window.confirm(`${t("chat.messages.sendAgainTitle")}\n\n${t("chat.messages.sendAgainDescription")}`);
     if (editing) {
       return (
         <EditBubble
           initial={text}
           initialFiles={files}
+          canSend={onEdit !== undefined}
           onCancel={() => setEditing(false)}
           onSave={(next, keptFiles) => {
+            const isEmpty = !next.trim() && keptFiles.length === 0;
+            if (!isEmpty && !mayReplaceLater()) return;
             setEditing(false);
-            const changed =
-              next !== text || keptFiles.length !== files.length;
-            if (changed && (next.trim() || keptFiles.length > 0)) {
-              onEdit?.(message.id, next, keptFiles);
-            }
+            if (!isEmpty) onEdit?.(message.id, next, keptFiles);
           }}
         />
       );
@@ -197,10 +238,18 @@ export function MessageBubble({
         <MessageActions show={canAct || readOnly}>
           {sentAt !== null && <MessageTime at={sentAt} />}
           <CopyButton text={text} />
-          {!readOnly && <ActionButton
+          {!readOnly && onEdit && <ActionButton
             label={t("common.actions.edit")}
             onClick={() => setEditing(true)}
             icon={<Pencil className="size-3.5" />}
+          />}
+          {!readOnly && onEdit && <ActionButton
+            label={t("chat.messages.sendAgain")}
+            onClick={() => {
+              if (mayReplaceLater())
+                onEdit(message.id, text, files);
+            }}
+            icon={<RefreshCw className="size-3.5" />}
           />}
         </MessageActions>
       </div>
@@ -508,14 +557,36 @@ function MessageAttachment({ part }: { part: FileUIPart }) {
   );
 }
 
+/**
+ * The form in which a message of the person is changed.
+ *
+ * It starts with the message's text and files, with the cursor at the end, and
+ * grows with the text. Files can be taken away but not added. Enter sends and
+ * Shift+Enter starts a new line; Escape closes the form.
+ *
+ * Only a real change can be sent: text or files must be left, and the text,
+ * without spaces at its ends, or the number of files must differ from before.
+ * While `canSend` is false, the form keeps what was written and sends nothing.
+ * Closing it at that moment would lose the changed words, because the parent
+ * has nobody to hand them to.
+ *
+ * @param props.initial - The text before the change.
+ * @param props.initialFiles - The files before the change.
+ * @param props.canSend - Whether a message can be sent now. It is false while a
+ *   reply is being written and during a call.
+ * @param props.onCancel - Closes the form without sending.
+ * @param props.onSave - Gets the new text and the files that are left.
+ */
 function EditBubble({
   initial,
   initialFiles,
+  canSend,
   onCancel,
   onSave,
 }: {
   initial: string;
   initialFiles: FileUIPart[];
+  canSend: boolean;
   onCancel: () => void;
   onSave: (text: string, files: FileUIPart[]) => void;
 }) {
@@ -526,7 +597,7 @@ function EditBubble({
   const nextText = draft.trim();
   const initialText = initial.trim();
   const dirty = nextText !== initialText || files.length !== initialFiles.length;
-  const canSave = dirty && (nextText.length > 0 || files.length > 0);
+  const canSave = canSend && dirty && (nextText.length > 0 || files.length > 0);
 
   function save() {
     if (!canSave) return;
@@ -625,6 +696,13 @@ function EditBubble({
   );
 }
 
+/**
+ * Copies a message as it was written, with its Markdown, and shows a check mark
+ * for 1.2 seconds. If the browser refuses the clipboard, the failure is noted
+ * and a message says so.
+ *
+ * @param props.text - What is copied.
+ */
 function CopyButton({ text }: { text: string }) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
