@@ -97,7 +97,8 @@
               "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
               "application/vnd.ms-excel",
-              "text/*"
+              "text/*",
+              "application/zip"
             ],
             "multipleShareMimeTypes": [
               "image/*",
@@ -105,7 +106,8 @@
               "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
               "application/vnd.ms-excel",
-              "text/*"
+              "text/*",
+              "application/zip"
             ]
           }
         }

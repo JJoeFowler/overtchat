@@ -1,4 +1,5 @@
 import type { TFunction } from "i18next";
+import { isZipArchive } from "@overtchat/shared";
 import { i18n } from "@overtchat/shared/i18n";
 
 const MIME_ACCEPT = [
@@ -39,7 +40,17 @@ const EXTENSION_ACCEPT = [
   ".sql",
 ];
 
-export const ATTACH_ACCEPT = [...MIME_ACCEPT, ...EXTENSION_ACCEPT].join(",");
+/**
+ * What the file dialog of a message offers. Archives are added here and not in
+ * the lists above, because those also serve the project files, which don't take
+ * any.
+ */
+export const ATTACH_ACCEPT = [
+  ...MIME_ACCEPT,
+  ...EXTENSION_ACCEPT,
+  "application/zip",
+  ".zip",
+].join(",");
 
 /** Attachments the model reads as text: everything but images. */
 export const DOCUMENT_ACCEPT = [
@@ -59,7 +70,19 @@ export interface AttachmentMeta {
   truncated?: boolean;
 }
 
+/**
+ * Whether a file can be attached to a message.
+ *
+ * A ZIP archive always can, since the server unpacks it and decides about each
+ * file inside. Any other file is recognized by its type, or else by its
+ * extension, because browsers know no type for much source code. The server
+ * checks again; this only saves a useless upload.
+ *
+ * @param file - The file that was chosen, dropped or pasted.
+ * @returns False when the person should be told that the file can't be used.
+ */
 export function isSupportedAttachment(file: File): boolean {
+  if (isZipArchive(file)) return true;
   const mediaType = file.type.toLowerCase();
   if (EXACT_MIME_ACCEPT.has(mediaType)) return true;
   if (mediaType.startsWith("text/")) return true;
@@ -71,8 +94,16 @@ export function isSupportedAttachment(file: File): boolean {
   return false;
 }
 
+/**
+ * Whether a file can be a project's reference file: anything a message takes,
+ * except images, which have no text, and archives, which become several files.
+ */
 export function isSupportedDocument(file: File): boolean {
-  return isSupportedAttachment(file) && !file.type.toLowerCase().startsWith("image/");
+  return (
+    isSupportedAttachment(file) &&
+    !isZipArchive(file) &&
+    !file.type.toLowerCase().startsWith("image/")
+  );
 }
 
 export function unsupportedAttachmentMessage(file: File): string {

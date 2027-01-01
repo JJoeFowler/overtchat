@@ -85,6 +85,7 @@ import type { AvailableMcpServer } from "@overtchat/shared/admin-settings";
 import { useChatUsageSummary } from "@/lib/chat/useChatUsageSummary";
 import { imageOptionsFromMetadata, type ImageGenerationOptions } from "@overtchat/shared";
 import { useAttachments, type PickedFile } from "@/lib/chat/useAttachments";
+import { pickedImage } from "@/lib/chat/pickedImage";
 import { useChatSession } from "@/lib/chat/session";
 import { heldSharedContent, releaseSharedContent } from "@/lib/chat/sharedContent";
 import { useChatQueue } from "@/lib/chat/useChatQueue";
@@ -700,7 +701,7 @@ function ChatSurface({
       quality: 0.9,
     });
     if (result.canceled) return;
-    void addFiles(result.assets.map(assetToPickedFile));
+    void addFiles(result.assets.map(pickedImage));
   }, [addFiles]);
 
   const pickFromPhotos = useCallback(async () => {
@@ -714,9 +715,12 @@ function ChatSurface({
       mediaTypes: ["images"],
       allowsMultipleSelection: true,
       quality: 0.9,
+      // An iPhone hands over a HEIC photo as a JPEG, which the server can read.
+      preferredAssetRepresentationMode:
+        ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
     });
     if (result.canceled) return;
-    void addFiles(result.assets.map(assetToPickedFile));
+    void addFiles(result.assets.map(pickedImage));
   }, [addFiles]);
 
   const pickFromFiles = useCallback(async () => {
@@ -730,6 +734,11 @@ function ChatSurface({
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "application/vnd.ms-excel",
         "text/*",
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/webp",
+        "application/zip",
       ],
     });
     if (result.canceled) return;
@@ -1470,7 +1479,10 @@ function ChatSurface({
         onToggleSearchRequested={(next) => {
           if (!voice.busy) setSearchRequested(next);
         }}
-        onPickTool={voice.busy ? undefined : onPickTool}
+        onPickTool={onPickTool}
+        filesUnavailableReason={
+          voice.busy ? t("chat.composer.unavailable.filesVoice") : undefined
+        }
         openuiAvailable={openuiAvailable && !voice.busy}
         openuiUnavailableReason={voice.busy ? t("chat.composer.unavailable.openuiVoice") : openuiUnavailableReason}
         openuiRequested={openuiAvailable && !voice.busy && openuiRequested}
@@ -1571,15 +1583,6 @@ const styles = StyleSheet.create({
   },
 
 });
-
-function assetToPickedFile(asset: ImagePicker.ImagePickerAsset): PickedFile {
-  const filename =
-    asset.fileName ?? asset.uri.split("/").pop() ?? `image-${Date.now()}.jpg`;
-  const type =
-    asset.mimeType ??
-    (filename.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg");
-  return { uri: asset.uri, name: filename, type };
-}
 
 function pastedImageToPickedFile(uri: string, index: number): PickedFile {
   const fallback = `pasted-image-${Date.now()}-${index}.png`;

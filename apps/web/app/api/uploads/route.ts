@@ -1,22 +1,10 @@
-import fs from "node:fs/promises";
+/** Takes in a single file that somebody attaches to a message or a project. */
+
 import { CLIENT_HEADER } from "@overtchat/shared";
 import { noteErrorKind } from "@overtchat/shared/note-error-kind";
 import { auth } from "@/lib/auth/server";
-import { createUpload, uploadPath } from "@/lib/db/uploads";
-import {
-  extractFile,
-  ExtractionError,
-  MAX_BYTES_DOC,
-  MAX_BYTES_IMAGE,
-  MAX_BYTES_TEXT,
-} from "@/lib/extract";
-
-function sizeCap(mediaType: string, filename: string): number {
-  if (mediaType.startsWith("image/")) return MAX_BYTES_IMAGE;
-  if (/\.(pdf|docx|xlsx|xls)$/i.test(filename)) return MAX_BYTES_DOC;
-  if (mediaType === "application/pdf" || mediaType.includes("officedocument")) return MAX_BYTES_DOC;
-  return MAX_BYTES_TEXT;
-}
+import { ExtractionError } from "@/lib/extract";
+import { logRefusedUpload, saveUpload, sizeCap } from "@/lib/uploads/save";
 
 /**
  * React Native percent-encodes the filename of a form upload, so the mobile
@@ -32,59 +20,63 @@ function uploadName(file: File, req: Request): string {
   }
 }
 
+/**
+ * Saves an uploaded file and reads its text.
+ *
+ * 1. Only signed-in people may upload (401), and there must be a `file` in the
+ *    form (400).
+ * 2. The size is checked against the limit for this kind of file (413) before
+ *    the file is read into memory a second time.
+ * 3. `saveUpload` recognizes the file, reads its text and stores both.
+ *
+ * Every refusal but the 401 is written to the log, with the type and size of
+ * the file if there was one, but without its name. Photos from phones once
+ * failed with only a general message, and there was nothing to find the cause
+ * with. An `ExtractionError` is such a refusal and is passed on in its own
+ * words. Anything else is an error of the server: it gets a note of its own,
+ * and the person a general sentence with a 422.
+ *
+ * @param req - The request with the form.
+ * @returns 200 with a `SavedUpload`, or one of the errors above.
+ */
 export async function POST(req: Request) {
   const session = await auth.api.getSession({ headers: req.headers });
   if (!session) return new Response("Unauthorized", { status: 401 });
 
   const form = await req.formData();
   const file = form.get("file");
-  if (!(file instanceof File)) return new Response("Missing file", { status: 400 });
+  if (!(file instanceof File)) {
+    logRefusedUpload(req, 400);
+    return new Response("Missing file", { status: 400 });
+  }
 
   const filename = uploadName(file, req) || "upload";
   const mediaType = file.type || "application/octet-stream";
   const cap = sizeCap(mediaType, filename);
   if (file.size > cap) {
+    logRefusedUpload(req, 413, file);
     return Response.json(
       { error: `File exceeds ${Math.round(cap / 1024 / 1024)}MB` },
       { status: 413 },
     );
   }
 
-  const bytes = Buffer.from(await file.arrayBuffer());
-
-  let result;
   try {
-    result = await extractFile({ buffer: bytes, filename, mediaType });
+    return Response.json(
+      await saveUpload({
+        userId: session.user.id,
+        bytes: Buffer.from(await file.arrayBuffer()),
+        filename,
+        mediaType,
+      }),
+    );
   } catch (err) {
     if (err instanceof ExtractionError) {
+      logRefusedUpload(req, err.status, file);
       return Response.json({ error: err.message }, { status: err.status });
     }
     noteErrorKind("uploads", "saving a file failed", err, { size: file.size, mediaType });
     console.error("[extract]", err);
     return Response.json({ error: "Failed to read file." }, { status: 422 });
   }
-
-  const id = crypto.randomUUID();
-  await fs.writeFile(uploadPath(id), bytes);
-  await createUpload({
-    id,
-    userId: session.user.id,
-    filename,
-    mediaType: result.mediaType,
-    category: result.category,
-    size: file.size,
-    pageCount: result.pageCount,
-    extractedText: result.text,
-    truncated: result.truncated,
-  });
-
-  return Response.json({
-    url: `/api/uploads/${id}`,
-    mediaType: result.mediaType,
-    filename,
-    category: result.category,
-    size: file.size,
-    pageCount: result.pageCount,
-    truncated: result.truncated,
-  });
 }

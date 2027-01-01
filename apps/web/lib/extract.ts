@@ -115,6 +115,20 @@ function finalize(
   };
 }
 
+/**
+ * Reads the text of a PDF.
+ *
+ * A password and a scan without text are told apart from a damaged file,
+ * because the person can do something about them. Only a file that can't be
+ * opened for another reason than its password is noted in the log, with the
+ * size, since the library's reason may point to a mistake on our side.
+ *
+ * @param buffer - The file.
+ * @returns The text of all pages together, and how many there are.
+ * @throws {ExtractionError} In words for the person, when the file can't be
+ *   opened or has no text. An error of the library while it reads the text of
+ *   an opened file goes through as it is.
+ */
 async function readPdf(buffer: Buffer): Promise<{ text: string; pageCount: number }> {
   const { extractText, getDocumentProxy } = await import("unpdf");
   let pdf;
@@ -147,10 +161,43 @@ async function readDocx(buffer: Buffer): Promise<string> {
   return text;
 }
 
-// Guards against zip bombs: a 1MB DOCX or XLSX can decompress to 1GB+ and
-// blow the Node heap inside its parser. Scans the ZIP central directory for
-// declared uncompressed sizes without decompressing anything.
-function assertSafeZipSize(buf: Buffer, maxBytes: number, kind: string): void {
+/**
+ * What an archive's list says about one file. Sizes and the offset are in
+ * bytes.
+ */
+export interface ZipEntry {
+  name: string;
+  /** 0 is stored as it is and 8 is deflate, the only common ones. */
+  compression: number;
+  compressedSize: number;
+  /** What the archive says. It may not be true. */
+  size: number;
+  /** Where the entry's own header starts. */
+  offset: number;
+}
+
+/**
+ * Reads a ZIP archive's list of files without decompressing anything.
+ *
+ * The list stands at the end of the archive, behind the files. First its last
+ * record is searched backwards from the end, since a comment of up to 65,535
+ * bytes may follow it. The record says how many entries there are and where
+ * they begin. Each entry is then read in turn; its length depends on the name
+ * and two more fields.
+ *
+ * It gives one entry at a time, so that a caller with a limit can stop early.
+ * The name is read as UTF-8 only if the entry says so. Every value comes from
+ * the archive and can be a lie, so callers must check sizes and offsets before
+ * using them. Archives in the ZIP64 format, for more than 4 GB or 65,535 files,
+ * aren't supported.
+ *
+ * @param buf - The whole archive.
+ * @param kind - What to call it in errors, such as "DOCX".
+ * @returns The entries in the order of the list, folders included.
+ * @throws {ExtractionError} While reading, when it isn't an archive, the list
+ *   is damaged, or a file in it is encrypted.
+ */
+export function* zipEntries(buf: Buffer, kind: string): Generator<ZipEntry> {
   const EOCD_SIG = 0x06054b50;
   const CD_SIG = 0x02014b50;
   let eocd = -1;
@@ -163,26 +210,54 @@ function assertSafeZipSize(buf: Buffer, maxBytes: number, kind: string): void {
   if (eocd < 0) throw new ExtractionError(`Not a valid ${kind} archive.`, 422);
 
   const numEntries = buf.readUInt16LE(eocd + 10);
-  const cdOffset = buf.readUInt32LE(eocd + 16);
-
-  let pos = cdOffset;
-  let total = 0;
+  let pos = buf.readUInt32LE(eocd + 16);
   for (let i = 0; i < numEntries; i++) {
-    if (buf.readUInt32LE(pos) !== CD_SIG) {
+    if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== CD_SIG) {
       throw new ExtractionError(`Corrupt ${kind} archive.`, 422);
     }
-    const uncompressed = buf.readUInt32LE(pos + 24);
-    total += uncompressed;
+    const flags = buf.readUInt16LE(pos + 8);
+    if (flags & 1) {
+      throw new ExtractionError(`This ${kind} is password-protected.`, 422);
+    }
+    const nameLen = buf.readUInt16LE(pos + 28);
+    const extraLen = buf.readUInt16LE(pos + 30);
+    const commentLen = buf.readUInt16LE(pos + 32);
+    yield {
+      name: buf.toString(
+        flags & 0x800 ? "utf8" : "latin1",
+        pos + 46,
+        pos + 46 + nameLen,
+      ),
+      compression: buf.readUInt16LE(pos + 10),
+      compressedSize: buf.readUInt32LE(pos + 20),
+      size: buf.readUInt32LE(pos + 24),
+      offset: buf.readUInt32LE(pos + 42),
+    };
+    pos += 46 + nameLen + extraLen + commentLen;
+  }
+}
+
+/**
+ * Guards against zip bombs: a 1MB DOCX or XLSX can decompress to 1GB+ and blow
+ * the Node heap inside its parser. Adds up the declared uncompressed sizes
+ * without decompressing anything.
+ *
+ * @param buf - The document, which is a ZIP archive inside.
+ * @param maxBytes - How much it may hold unpacked.
+ * @param kind - What to call it in errors.
+ * @throws {ExtractionError} When it is too large, or can't be read as an
+ *   archive.
+ */
+function assertSafeZipSize(buf: Buffer, maxBytes: number, kind: string): void {
+  let total = 0;
+  for (const entry of zipEntries(buf, kind)) {
+    total += entry.size;
     if (total > maxBytes) {
       throw new ExtractionError(
         `${kind} decompresses to an unsafe size.`,
         422,
       );
     }
-    const nameLen = buf.readUInt16LE(pos + 28);
-    const extraLen = buf.readUInt16LE(pos + 30);
-    const commentLen = buf.readUInt16LE(pos + 32);
-    pos += 46 + nameLen + extraLen + commentLen;
   }
 }
 

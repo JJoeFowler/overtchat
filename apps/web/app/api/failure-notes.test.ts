@@ -28,6 +28,8 @@ vi.mock("@/lib/db/uploads", () => ({
 vi.mock("@/lib/db/personalization", () => ({ getPersonalization: mocks.fail }));
 vi.mock("@/lib/db/search", () => ({ searchChats: mocks.fail }));
 vi.mock("@/lib/import", async (original) => ({ ...(await original<object>()), importChats: mocks.fail }));
+vi.mock("@/lib/uploads/save", async (original) => ({ ...(await original<object>()), saveUpload: mocks.fail }));
+vi.mock("@/lib/uploads/archive", async (original) => ({ ...(await original<object>()), saveArchive: mocks.fail }));
 vi.mock("@/lib/providers/server/registry", () => ({ discoverProviderModels: mocks.fail }));
 vi.mock("@/lib/providers/server/model-catalog", () => ({}));
 
@@ -94,6 +96,10 @@ const cases: [area: string, what: string, status: number, details: object, load:
     async () => (await import("./host-connectors/uploads/[id]/route")).GET],
   ["uploads", "reading a shared file failed", 404, { code: "ENOENT" },
     async () => (await import("./share/[id]/files/[fileId]/route")).GET],
+  ["uploads", "saving a file failed", 422, { size: 15, mediaType: "text/plain", error: "Error" },
+    async () => (await import("./uploads/route")).POST, form("diary.txt", "text/plain")],
+  ["uploads", "unpacking an archive failed", 422, { size: 15, error: "Error" },
+    async () => (await import("./uploads/archive/route")).POST, form("diary.zip", "application/zip")],
   ["import", "importing chats failed", 500, { size: 15, error: "Error" },
     async () => (await import("./import/route")).POST, form("diary.zip", "application/zip")],
   ["search", "searching the chats failed", 500, { queryLength: 5, error: "Error" },

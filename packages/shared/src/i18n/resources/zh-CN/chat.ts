@@ -57,7 +57,8 @@ export const chat: Translation["chat"] = {
     fallbackImage: "图片",
     fallbackFile: "文件",
     dropFilesTitle: "拖放文件以添加附件",
-    dropFilesDescription: "支持图片、PDF、文档、电子表格和文本文件",
+    dropFilesDescription:
+      "支持图片、PDF、文档、电子表格、文本文件和 ZIP 压缩包",
     unavailable: {
       searchDisabled: "联网搜索已在“设置 → 工具”中关闭",
       searchModel: "此模型不支持联网搜索",
@@ -68,6 +69,7 @@ export const chat: Translation["chat"] = {
       connectorModel: "此模型不支持 {{connector}}",
       mcpModel: "此模型无法使用 MCP 服务器",
       mcpVoice: "结束语音后才能切换 MCP 服务器。",
+      filesVoice: "结束语音后才能添加照片或文件。",
       connectorAlwaysAvailable: "始终可用",
       connectorOnForChat: "已在此对话中开启",
       configureModelBeforeVoice: "请先配置模型再开始语音",
@@ -328,6 +330,10 @@ export const chat: Translation["chat"] = {
     pages_other: "{{count}} 页",
     thisFile: "此文件",
     unsupportedAttachment: "{{label}} 不是受支持的附件类型。",
+    archiveNeedsUpdate:
+      "你的 OvertChat 服务器版本过旧，无法打开 ZIP 压缩包。请更新服务器，或逐个添加文件。",
+    archiveSkipped_other:
+      "ZIP 压缩包中有 {{count}} 个文件未添加。最多可添加 {{limit}} 个可读取的文件。",
     sizeBytes: "{{size}} 字节",
     sizeKb: "{{size}} KB",
     sizeMb: "{{size}} MB",

@@ -1,3 +1,4 @@
+import { isZipArchive } from "@overtchat/shared";
 import type { ResolvedSharePayload, SharePayload } from "expo-sharing";
 import type { PickedFile } from "./useAttachments";
 
@@ -25,11 +26,26 @@ const DOCUMENT_TYPES = new Set([
   "application/vnd.ms-excel",
 ]);
 
+/**
+ * Says whether a shared file can be attached: the images and documents the
+ * server reads, any kind of text, and ZIP archives, which the server unpacks.
+ * It is checked before the upload, so that somebody who shares a video hears at
+ * once that it can't be used.
+ *
+ * @param mimeType - The type the other app or Android gave, in small or capital
+ *   letters. Without a type, nothing can be attached.
+ * @returns Whether to upload it.
+ */
 export function canAttachSharedType(mimeType: string): boolean {
   const type = mimeType.toLowerCase();
-  return IMAGE_TYPES.has(type) || DOCUMENT_TYPES.has(type) || type.startsWith("text/");
+  return IMAGE_TYPES.has(type) || DOCUMENT_TYPES.has(type) || type.startsWith("text/") || isZipArchive({ name: "", type });
 }
 
+/**
+ * The extension for each type but text, for a shared file whose name has none.
+ * Windows calls a ZIP archive by a type of its own, hence the two entries for
+ * it.
+ */
 const EXTENSIONS: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -39,6 +55,8 @@ const EXTENSIONS: Record<string, string> = {
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
   "application/vnd.ms-excel": "xls",
+  "application/zip": "zip",
+  "application/x-zip-compressed": "zip",
 };
 
 /**

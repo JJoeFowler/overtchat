@@ -55,7 +55,8 @@ export const chat = {
     fallbackImage: "image",
     fallbackFile: "file",
     dropFilesTitle: "Drop files to attach",
-    dropFilesDescription: "Images, PDFs, docs, spreadsheets, and text files",
+    dropFilesDescription:
+      "Images, PDFs, docs, spreadsheets, text files, and ZIP archives",
     unavailable: {
       searchDisabled: "Web search is disabled in Settings → Tools",
       searchModel: "Web search is unavailable for this model",
@@ -66,6 +67,7 @@ export const chat = {
       connectorModel: "{{connector}} is unavailable for this model",
       mcpModel: "MCP servers are unavailable for this model",
       mcpVoice: "End voice to switch MCP servers.",
+      filesVoice: "End voice to add photos or files.",
       connectorAlwaysAvailable: "Always available",
       connectorOnForChat: "On for this chat",
       configureModelBeforeVoice: "Configure a model before starting voice",
@@ -334,6 +336,12 @@ export const chat = {
     pages_other: "{{count}} pages",
     thisFile: "This file",
     unsupportedAttachment: "{{label}} is not a supported attachment type.",
+    archiveNeedsUpdate:
+      "Your OvertChat server is too old to open ZIP archives. Update it, or add the files one by one.",
+    archiveSkipped_one:
+      "{{count}} file in the ZIP archive was not added. Up to {{limit}} readable files are taken.",
+    archiveSkipped_other:
+      "{{count}} files in the ZIP archive were not added. Up to {{limit}} readable files are taken.",
     sizeBytes: "{{size}} B",
     sizeKb: "{{size}} KB",
     sizeMb: "{{size}} MB",

@@ -5,6 +5,7 @@ import {
   hasDataTransferFiles,
   humanMediaLabel,
   isSupportedAttachment,
+  isSupportedDocument,
 } from "./attachments";
 
 function file(name: string, type = ""): File {
@@ -26,8 +27,24 @@ describe("attachment helpers", () => {
   });
 
   it("rejects unsupported files", () => {
-    expect(isSupportedAttachment(file("archive.zip", "application/zip"))).toBe(false);
     expect(isSupportedAttachment(file("movie.mp4", "video/mp4"))).toBe(false);
+  });
+
+  /**
+   * An archive becomes many files, and only messages can take several from one
+   * upload. Browsers name its type in different ways or not at all, so all
+   * three must be recognized: with only one of them, archives would fail for
+   * some people.
+   */
+  it("takes ZIP archives in a message but not as a project file", () => {
+    for (const archive of [
+      file("archive.zip", "application/zip"),
+      file("archive.zip", "application/x-zip-compressed"),
+      file("archive.zip"),
+    ]) {
+      expect(isSupportedAttachment(archive)).toBe(true);
+      expect(isSupportedDocument(archive)).toBe(false);
+    }
   });
 
   it("detects and extracts file items from a data transfer", () => {

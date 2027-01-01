@@ -36,6 +36,7 @@ import type { AgentDraft, DraftImage } from "@/lib/agents/drafts";
 import { dictationErrorMessage } from "@/lib/chat/message";
 import { useDictation } from "@/lib/useDictation";
 import { LiveDictation } from "@/components/chat/LiveDictation";
+import { pickedImage } from "@/lib/chat/pickedImage";
 import { useTheme } from "@/lib/theme";
 import { noteErrorKind } from "@/lib/noteFailures";
 import { AgentAttachSheet } from "./AgentAttachSheet";
@@ -347,14 +348,12 @@ export function AgentComposer({
             allowsMultipleSelection: true,
             selectionLimit: Math.max(1, MAX_AGENT_IMAGES - draft.images.length),
             quality: 0.9,
+            preferredAssetRepresentationMode:
+              ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
           });
       if (!result.canceled)
         await addImages(
-          result.assets.map((asset, index) => ({
-            uri: asset.uri,
-            name: asset.fileName ?? `image-${index}.jpg`,
-            type: asset.mimeType ?? "image/jpeg",
-          })),
+          result.assets.map(pickedImage),
         );
     } catch (cause) {
       noteErrorKind("uploads", "could not pick pictures for an agent", cause, { camera });
