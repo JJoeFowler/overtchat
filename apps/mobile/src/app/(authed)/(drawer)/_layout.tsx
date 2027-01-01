@@ -12,6 +12,22 @@ export { RouteErrorBoundary as ErrorBoundary } from "@/components/RouteErrorBoun
 
 const SIDEBAR_WIDTH = 300;
 
+/**
+ * The frame of the app's main screens: the chat, an agent's conversation and
+ * the agents' own pages, with the drawer beside or over them.
+ *
+ * On a wide screen the drawer is a permanent sidebar, unless the person has
+ * hidden it. Elsewhere it slides in from the left, by the button in the header
+ * or a swipe that starts within 32 points of the edge. An iPad draws its window
+ * buttons over the top left corner, so the header's own button moves aside for
+ * them, unless the sidebar stands there.
+ *
+ * The chat's header differs from the others, because it has two buttons on the
+ * right and chips in the place of a title. By default the header keeps room for
+ * one button and centers the title on iPhones, which would push the chips under
+ * the buttons. So its title stands on the left and may shrink, and the right
+ * side takes the room that its buttons need.
+ */
 export default function DrawerLayout() {
   const { t } = useTranslation();
   const { colors } = useTheme();
@@ -46,7 +62,16 @@ export default function DrawerLayout() {
       backBehavior="history"
       drawerContent={(props) => <AppDrawer {...props} pinned={sidebarPinned} />}
     >
-      <Drawer.Screen name="chat" />
+      {/* The header keeps room for one button on the right and centers its
+          title on iOS. This one has two buttons, and chips for a title. */}
+      <Drawer.Screen
+        name="chat"
+        options={{
+          headerTitleAlign: "left",
+          headerTitleContainerStyle: { flexShrink: 1 },
+          headerRightContainerStyle: { flexBasis: "auto" },
+        }}
+      />
       {/* A conversation is a destination like a chat: the menu button opens
           the drawer. The Agents stack below holds the new-session home,
           history and folders. */}

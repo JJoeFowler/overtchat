@@ -47,7 +47,12 @@ type GenerationCostParams = {
   model: string;
   usage: LanguageModelUsage;
   pricing?: ModelPricing | null;
-  cacheWriteTtl?: "5m" | "1h";
+  /**
+   * How long the provider keeps what it is asked to cache, which changes the
+   * price of writing it. `5m` and `1h` are Anthropic's, `12h` is OpenAI's
+   * longer one.
+   */
+  cacheWriteTtl?: "5m" | "1h" | "12h";
 };
 
 export function estimateGenerationCost(
@@ -58,6 +63,16 @@ export function estimateGenerationCost(
   );
 }
 
+/**
+ * Works out what a reply cost and turns a failure into "unknown". A price is
+ * only information, so a mistake in it is noted in the log and doesn't stop the
+ * caller.
+ *
+ * @param params - The model, its tokens, and prices that an administrator
+ *   entered, which replace the catalog's.
+ * @param catalogRates - Looks up the catalog's prices for these tokens.
+ * @returns The cost, or null when it isn't known.
+ */
 function estimateWithCatalogRates(
   params: GenerationCostParams,
   catalogRates: (tokens: TokenBuckets) => PricingRates | null,
@@ -328,6 +343,26 @@ function totalInputTokens(tokens: TokenBuckets): number {
   return tokens.input + tokens.cacheRead + tokens.cacheWrite;
 }
 
+/**
+ * What writing to the provider's cache cost. The catalog has a single write
+ * price, but longer storage costs more.
+ *
+ * 1. OpenAI's 12-hour cache is 2.5 times the input price, also when an
+ *    administrator entered a write price, since that one is meant for the usual
+ *    cache.
+ * 2. An entered write price is otherwise taken as it is.
+ * 3. Anthropic may report how much was written for five minutes and for an
+ *    hour. The hour costs twice the input price. Five minutes, and tokens that
+ *    belong to neither, cost the write price.
+ * 4. Without that report, everything counts for the lifetime that was asked
+ *    for.
+ *
+ * @param options - The usage with the provider's own report, the number of
+ *   tokens written, the prices, where they come from, and the lifetime that was
+ *   asked for.
+ * @returns The cost in billionths of a dollar, or null when the numbers can't
+ *   be used.
+ */
 function estimateCacheWriteCost({
   usage,
   tokens,
@@ -339,8 +374,13 @@ function estimateCacheWriteCost({
   tokens: number;
   rates: PricingRates;
   costSource: GenerationCostSource;
-  cacheWriteTtl?: "5m" | "1h";
+  cacheWriteTtl?: "5m" | "1h" | "12h";
 }): number | null {
+  // The write price is for the usual cache. OpenAI's 12-hour one costs two and
+  // a half times the input price instead of one and a quarter.
+  if (cacheWriteTtl === "12h") {
+    return costNanoUsd(tokens, rates.input * 2.5);
+  }
   if (costSource === MODEL_CONFIG_COST_SOURCE) {
     return costNanoUsd(tokens, rates.cacheWrite);
   }

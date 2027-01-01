@@ -34,6 +34,8 @@ export interface VoiceTicketPayload {
   reasoningLevel?: import("@overtchat/shared").ChatReasoningLevel;
   modelConfigId: string;
   webSearchEnabled: boolean;
+  /** Whether the client always offers interactive answers when typing. */
+  openuiEnabled?: boolean;
   timeZone: string;
 }
 

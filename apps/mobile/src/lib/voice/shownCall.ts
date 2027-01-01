@@ -99,16 +99,19 @@ export function screenInSight(screen: { readonly current: VoiceScreen }): { read
   let chat: UIMessage[] | null = null;
   const messages = new Map<string, UIMessage>();
   let persisted = false;
+  let speakingSaved = false;
 
   /** Passes on everything that was kept, and keeps nothing any more. */
   const pass = () => {
-    const kept = { chat, messages: [...messages.values()], persisted };
+    const kept = { chat, messages: [...messages.values()], persisted, speakingSaved };
     chat = null;
     messages.clear();
     persisted = false;
+    speakingSaved = false;
     if (kept.chat) screen.current.onRefresh(kept.chat);
     for (const message of kept.messages) screen.current.onMessage(message);
     if (kept.persisted) screen.current.onPersisted();
+    if (kept.speakingSaved) screen.current.onSpeakingSaved();
   };
 
   return {
@@ -125,6 +128,10 @@ export function screenInSight(screen: { readonly current: VoiceScreen }): { read
       },
       onPersisted: () => {
         persisted = true;
+        whenOnScreen(pass);
+      },
+      onSpeakingSaved: () => {
+        speakingSaved = true;
         whenOnScreen(pass);
       },
     },

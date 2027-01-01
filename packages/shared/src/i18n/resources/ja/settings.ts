@@ -26,6 +26,14 @@ export const settings: Translation["settings"] = {
         description: "チャットヘッダーにセッションのコストを表示します。",
         toggle: "セッションコストを表示",
       },
+      costLimit: {
+        off: "オフ",
+        averageTitle: "1ターンあたりの平均コストを警告",
+        averageDescription:
+          "上限をセントで入力します（例: 1.5）。超えるとコストの色が変わります。空欄の場合は警告しません。",
+        riseTitle: "1ターンあたりのコスト上昇を警告",
+        riseDescription: "上限をセントで入力します。直近10ターンをその前の10ターンと比較します。空欄の場合は警告しません。",
+      },
     },
   },
   appearance: {

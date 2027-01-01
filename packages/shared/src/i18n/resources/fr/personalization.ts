@@ -27,6 +27,21 @@ export const personalization: Translation["personalization"] = {
       description:
         "Centres d’intérêt, valeurs ou préférences à garder en tête.",
     },
+    minimumReplyWords: {
+      title: "Longueur minimale des réponses",
+      description:
+        "Nombre approximatif de mots qu’une réponse devrait au moins contenir quand il y a assez à dire, y compris à l’oral. Mettez 0 pour laisser le modèle décider.",
+    },
+    imageMaxSide: {
+      title: "Taille maximale des photos",
+      description:
+        "Plus grand côté, en pixels, de la copie d’une photo que reçoit le modèle. Les photos plus grandes sont réduites, ce qui coûte moins cher, et l’original est conservé. S’applique aux photos ajoutées à partir de maintenant.",
+    },
+    sendFullImages: {
+      title: "Envoyer les photos en taille réelle",
+      description:
+        "Pour les tout petits détails. Une photo de téléphone peut alors coûter plusieurs fois plus cher.",
+    },
     optionalPlaceholder: "Facultatif",
     savedToast: "Personnalisation enregistrée",
     saveError: "Impossible d’enregistrer la personnalisation.",

@@ -1,3 +1,6 @@
+import type { CacheTimes, SpeakingTimes } from "./chat-times";
+import type { TurnCosts } from "./turn-costs";
+
 export type UsageTotals = {
   generations: number;
   pricedGenerations: number;
@@ -19,6 +22,12 @@ export type ChatUsageResponse = {
   usage: UsageTotals;
   /** Image tool operations. Servers before image usage tracking omit it. */
   images?: UsageTotals;
+  /** What each turn costs. Older servers omit it. */
+  turns?: TurnCosts;
+  /** Missing without a call that was timed. */
+  speaking?: SpeakingTimes;
+  /** Missing for models without a cache of known length. */
+  cache?: CacheTimes;
 };
 
 export type CombinedCost = {

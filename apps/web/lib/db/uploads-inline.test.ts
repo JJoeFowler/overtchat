@@ -9,14 +9,21 @@ type Row = {
   category: "image" | "document" | "text" | "spreadsheet";
   extractedText: string | null;
   truncated: boolean;
+  imageMaxSide?: number | null;
 };
 
 const mocks = vi.hoisted(() => ({
   rows: new Map<string, Row>(),
   readFile: vi.fn(),
+  shrinkImage: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
+// Making images smaller has tests of its own; here only counts when it is asked
+// for.
+vi.mock("@/lib/uploads/shrink-image", () => ({
+  shrinkImage: mocks.shrinkImage,
+}));
 vi.mock("node:fs", () => ({ default: { mkdirSync: vi.fn() } }));
 vi.mock("node:fs/promises", () => ({
   default: { readFile: mocks.readFile, writeFile: vi.fn(), rm: vi.fn() },
@@ -210,6 +217,31 @@ describe("attachment inlining", () => {
     expect(result[1].parts[1]).toMatchObject({
       type: "file",
       url: `data:image/png;base64,${Buffer.from("png-bytes").toString("base64")}`,
+    });
+    expect(mocks.shrinkImage).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The stored file stays whole, so the smaller copy has to be made here. If
+   * that were left out, photos would still work but cost many times more, and
+   * nobody would see why.
+   */
+  it("sends an image with a limit in the smaller size", async () => {
+    // Arrange: an image with a limit, and a copy that can be told from the
+    // original.
+    addRow({ id: "img", category: "image", mediaType: "image/jpeg", extractedText: null, imageMaxSide: 1_024 });
+    mocks.readFile.mockResolvedValue(Buffer.from("original"));
+    mocks.shrinkImage.mockResolvedValue(Buffer.from("smaller"));
+    // Act: prepare the message for the model.
+    const [result] = await inlineUploads([message([attachment("img")])], "user");
+    // Assert: the image's own limit was used, and the copy is what is sent.
+    expect(mocks.shrinkImage).toHaveBeenCalledWith(
+      Buffer.from("original"),
+      "image/jpeg",
+      1_024,
+    );
+    expect(result.parts[0]).toMatchObject({
+      url: `data:image/jpeg;base64,${Buffer.from("smaller").toString("base64")}`,
     });
   });
 

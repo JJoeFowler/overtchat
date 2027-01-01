@@ -93,6 +93,27 @@ describe("model cost estimation", () => {
     });
   });
 
+  /**
+   * Writing to the longer cache costs twice as much as to the usual one. The
+   * write price that somebody entered is for the usual one, so using it here
+   * would show half of the real cost.
+   */
+  it("uses the OpenAI 12-hour cache-write rate when configured", () => {
+    // Arrange: a thousand tokens written to the cache, with OpenAI's prices in
+    // the usual proportion.
+    const pricing = { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 };
+    const written = usage({ input: 1_000, output: 0, noCache: 0, cacheWrite: 1_000 });
+    const params = { providerId: "openai" as const, model: "gpt-6.1-terra", pricing, usage: written };
+    // Act and Assert: the entered price for the usual cache, and 2.5 times the
+    // input price for the longer one.
+    expect(estimateGenerationCost(params)).toMatchObject({
+      cacheWriteCostNanoUsd: 1_250_000,
+    });
+    expect(
+      estimateGenerationCost({ ...params, cacheWriteTtl: "12h" }),
+    ).toMatchObject({ cacheWriteCostNanoUsd: 2_500_000 });
+  });
+
   it("prefers Anthropic's reported cache-write TTL breakdown", () => {
     expect(
       estimateGenerationCost({
@@ -288,6 +309,8 @@ describe("model cost estimation", () => {
 
     catalogSpy.mockRestore();
     consoleSpy.mockRestore();
+    // The reply has no price then, and the note says that this was a failure
+    // and not a model without one.
     expectNote(notes, "usage", "working out a reply's cost failed", { error: "Error" });
   });
 

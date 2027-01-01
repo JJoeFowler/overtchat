@@ -1,6 +1,9 @@
 import { useTranslation } from "react-i18next";
 import {
   ABOUT_MAX_LENGTH,
+  IMAGE_MAX_SIDE_LIMIT,
+  IMAGE_MAX_SIDE_MINIMUM,
+  MINIMUM_REPLY_WORDS_LIMIT,
   OCCUPATION_MAX_LENGTH,
   PREFERRED_NAME_MAX_LENGTH,
   type Personalization,
@@ -24,6 +27,31 @@ import {
   PersonalizationSection,
 } from "./PersonalizationSection";
 
+/**
+ * What the person tells the model about themselves, and four settings that
+ * shape what a model gets: the shortest reply worth asking for, the room for
+ * this profile and the memories, the largest side of a photo, and whether
+ * photos are sent in full.
+ *
+ * Everything is edited here and saved together with one button, which works
+ * only when something differs from what is saved. The caller gives the
+ * component a new key when the saved values change, so the fields always start
+ * from them.
+ *
+ * **Older servers** don't know the four settings and don't send them. Then
+ * their fields are missing, and nothing is sent back for them. This is why they
+ * are read as possibly undefined, although the type says otherwise.
+ *
+ * **Numbers** are kept as text, so that a field can be empty while typing.
+ * Everything but digits is dropped, and a number above the maximum becomes the
+ * maximum at once. The minimum is applied only when saving, because a person
+ * who wants to type 1536 passes through 1 and 15. An empty field means "leave
+ * it as it is", and shows the saved number in grey.
+ *
+ * A failed save is noted without the person's data and shown above the button.
+ *
+ * @param personalization - The saved values.
+ */
 export function PersonalizationProfile({
   personalization,
 }: {
@@ -40,14 +68,38 @@ export function PersonalizationProfile({
     personalization.occupation ?? "",
   );
   const [about, setAbout] = useState(personalization.about ?? "");
+  // A server from before this setting does not send it.
+  const savedMinimum = personalization.minimumReplyWords as number | undefined;
+  const [minimumReplyWords, setMinimumReplyWords] = useState(
+    String(savedMinimum ?? ""),
+  );
+  // Neither does it send these three.
+  const savedMaxSide = personalization.imageMaxSide as number | undefined;
+  const savedSendFull = personalization.sendFullImages as boolean | undefined;
+  const [imageMaxSide, setImageMaxSide] = useState(String(savedMaxSide ?? ""));
+  const [sendFullImages, setSendFullImages] = useState(savedSendFull);
   const [error, setError] = useState("");
 
+  const newMinimum =
+    minimumReplyWords === "" ? savedMinimum : Number(minimumReplyWords);
+  const newMaxSide =
+    imageMaxSide === ""
+      ? savedMaxSide
+      : Math.max(Number(imageMaxSide), IMAGE_MAX_SIDE_MINIMUM);
   const changed =
     enabled !== personalization.enabled ||
     preferredName.trim() !== (personalization.preferredName ?? "") ||
     occupation.trim() !== (personalization.occupation ?? "") ||
-    about.trim() !== (personalization.about ?? "");
+    about.trim() !== (personalization.about ?? "") ||
+    newMinimum !== savedMinimum ||
+    newMaxSide !== savedMaxSide ||
+    sendFullImages !== savedSendFull;
 
+  /**
+   * Saves everything in one request and says so. The server gets all fields and
+   * not only the changed ones; one that this server doesn't know is undefined,
+   * and so is left out of the request.
+   */
   async function save() {
     setError("");
     try {
@@ -56,6 +108,9 @@ export function PersonalizationProfile({
         preferredName,
         occupation,
         about,
+        minimumReplyWords: newMinimum,
+        imageMaxSide: newMaxSide,
+        sendFullImages,
       });
       toastSuccess(t("personalization.profile.savedToast"));
     } catch (cause) {
@@ -142,6 +197,85 @@ export function PersonalizationProfile({
         placeholder={t("personalization.profile.optionalPlaceholder")}
         multiline
       />
+      {savedMinimum !== undefined ? (
+        <>
+          <PersonalizationDivider />
+          <ProfileField
+            label={t("personalization.profile.minimumReplyWords.title")}
+            description={t(
+              "personalization.profile.minimumReplyWords.description",
+            )}
+            value={minimumReplyWords}
+            onChangeText={(next) => {
+              const digits = next.replace(/\D/g, "");
+              setMinimumReplyWords(
+                digits &&
+                  String(Math.min(Number(digits), MINIMUM_REPLY_WORDS_LIMIT)),
+              );
+              setError("");
+            }}
+            maxLength={String(MINIMUM_REPLY_WORDS_LIMIT).length}
+            placeholder={String(savedMinimum)}
+            numeric
+          />
+        </>
+      ) : null}
+      {savedMaxSide !== undefined ? (
+        <>
+          <PersonalizationDivider />
+          <ProfileField
+            label={t("personalization.profile.imageMaxSide.title")}
+            description={t("personalization.profile.imageMaxSide.description")}
+            value={imageMaxSide}
+            onChangeText={(next) => {
+              const digits = next.replace(/\D/g, "");
+              setImageMaxSide(
+                digits && String(Math.min(Number(digits), IMAGE_MAX_SIDE_LIMIT)),
+              );
+              setError("");
+            }}
+            maxLength={String(IMAGE_MAX_SIDE_LIMIT).length}
+            placeholder={String(savedMaxSide)}
+            numeric
+          />
+          <PersonalizationDivider />
+          <View style={styles.row}>
+            <View style={styles.rowText}>
+              <Text
+                style={[
+                  styles.rowLabel,
+                  { color: colors.foreground, fontFamily: fonts.sansRegular },
+                ]}
+              >
+                {t("personalization.profile.sendFullImages.title")}
+              </Text>
+              <Text
+                style={[
+                  styles.rowSub,
+                  {
+                    color: colors.mutedForeground,
+                    fontFamily: fonts.sansRegular,
+                  },
+                ]}
+              >
+                {t("personalization.profile.sendFullImages.description")}
+              </Text>
+            </View>
+            <Switch
+              accessibilityLabel={t(
+                "personalization.profile.sendFullImages.title",
+              )}
+              value={sendFullImages}
+              onValueChange={(next) => {
+                setSendFullImages(next);
+                setError("");
+              }}
+              trackColor={{ true: colors.primary, false: colors.border }}
+              thumbColor={colors.background}
+            />
+          </View>
+        </>
+      ) : null}
       {error ? (
         <>
           <PersonalizationDivider />
@@ -198,6 +332,15 @@ export function PersonalizationProfile({
   );
 }
 
+/**
+ * One text field with its label and, if needed, a sentence that explains it.
+ *
+ * @param value - The text, also for a number.
+ * @param maxLength - The most characters that can be typed.
+ * @param placeholder - Shown in grey while the field is empty.
+ * @param numeric - Whether the phone shows only digits to type. Pasted text can
+ *   still have others, so the caller has to clean it.
+ */
 function ProfileField({
   label,
   description,
@@ -206,6 +349,7 @@ function ProfileField({
   maxLength,
   placeholder,
   multiline = false,
+  numeric = false,
 }: {
   label: string;
   description?: string;
@@ -214,6 +358,7 @@ function ProfileField({
   maxLength: number;
   placeholder: string;
   multiline?: boolean;
+  numeric?: boolean;
 }) {
   const { colors, radii, fonts } = useTheme();
   return (
@@ -249,6 +394,7 @@ function ProfileField({
         placeholder={placeholder}
         placeholderTextColor={colors.mutedForeground}
         multiline={multiline}
+        keyboardType={numeric ? "number-pad" : "default"}
         textAlignVertical={multiline ? "top" : "center"}
         style={[
           multiline ? styles.multilineInput : styles.input,

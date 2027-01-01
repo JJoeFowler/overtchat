@@ -122,6 +122,10 @@ export async function POST(request: Request) {
       clientRequestId: turnId, webSearchEnabled: ticket.webSearchEnabled, forceSearch: false,
       timeZone: ticket.timeZone, reasoningLevel: ticket.reasoningLevel ?? "default",
       action: { type: "submit" }, temporary: false, responseStyle: "voice",
+      // What the web and phone apps send with a typed message, so that both
+      // kinds of turn start with the same tools and instructions.
+      openuiSupported: true, openuiEnabled: ticket.openuiEnabled ?? false, documentsSupported: true, codeExecutionSupported: true,
+      gmailComposeSupported: true, scheduledTasksSupported: true,
     }, {
       voiceSessionId: ticket.sessionId,
       onUserMessage(message) { publishVoiceEvent(ticket.sessionId, { type: "message", message }); },

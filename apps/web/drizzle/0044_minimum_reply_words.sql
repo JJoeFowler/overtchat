@@ -1,0 +1,1 @@
+ALTER TABLE `user_personalization` ADD `minimum_reply_words` integer DEFAULT 200 NOT NULL;

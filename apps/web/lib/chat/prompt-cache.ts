@@ -71,8 +71,54 @@ export function withOpenAIPromptCacheKey(
   };
 }
 
+/**
+ * Forbid tools for one request while leaving them in the cached prompt.
+ *
+ * The list of tools stands at the start of a request. Taking one out for a
+ * spoken message would change that start, and OpenAI would charge the whole
+ * chat again, and once more when the person types. This setting isn't part of
+ * the start, so the list can stay the same.
+ *
+ * @param providerOptions - The options so far, which aren't changed.
+ * @param toolNames - The tools the model may use this time, at least one. The
+ *   model still decides whether to use any.
+ * @returns The options with the setting for OpenAI added.
+ */
+export function withOpenAIAllowedTools(
+  providerOptions: ProviderOptions | undefined,
+  toolNames: string[],
+): ProviderOptions {
+  return {
+    ...providerOptions,
+    openai: {
+      ...providerOptions?.openai,
+      allowedTools: { toolNames, mode: "auto" },
+    },
+  };
+}
+
 /** Keep client-supplied chat IDs out of provider routing metadata. */
 export function promptCacheKeyForChat(chatId: string): string {
   const digest = createHash("sha256").update(chatId).digest("base64url");
   return `chat:${digest}`;
+}
+
+/**
+ * Whether requests go to OpenAI itself, and not to a gateway that imitates it.
+ *
+ * Some settings are only known to OpenAI, and a gateway could refuse a request
+ * because of them. The name of the host is compared, not the whole address. It
+ * must be "api.openai.com" or end in ".api.openai.com", so
+ * "api.openai.com.example.com" doesn't pass.
+ *
+ * @param baseUrl - The address in the model's settings. None means OpenAI's
+ *   own.
+ * @returns False for any other host and for an address that can't be read.
+ */
+export function isOpenAIHost(baseUrl: string | null | undefined): boolean {
+  if (!baseUrl) return true;
+  if (!URL.canParse(baseUrl)) return false;
+  const { hostname } = new URL(baseUrl);
+  // Regional addresses look like eu.api.openai.com.
+  return hostname === "api.openai.com" || hostname.endsWith(".api.openai.com");
 }

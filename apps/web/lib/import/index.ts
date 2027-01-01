@@ -161,6 +161,27 @@ function readNativePersonalization(data: unknown): NativePersonalization {
   return { personalization, memories: imported };
 }
 
+/**
+ * Writes the settings and memories from an OvertChat export.
+ *
+ * - Imported settings replace the stored ones. Those that an older export
+ *   doesn't have stay as they are.
+ * - Memories are merged by their key, and the imported one wins.
+ * - The memory size becomes the larger of both, because the memories of both
+ *   sides have to fit together. With the smaller one, bringing two accounts
+ *   together would fail although each was fine by itself. It is stored only if
+ *   the export has settings; one with nothing but memories is only checked
+ *   against it.
+ *
+ * The result is checked before anything is written. The caller's transaction
+ * also holds the chats, so an error undoes the whole import.
+ *
+ * @param tx - The transaction of the import.
+ * @param userId - The person who imports.
+ * @param imported - What was in the export, already checked for its form.
+ * @returns How many memories were in the export.
+ * @throws {ImportError} When it doesn't fit even into the larger size.
+ */
 function writeNativePersonalization(
   tx: ImportTransaction,
   userId: string,
@@ -187,10 +208,12 @@ function writeNativePersonalization(
     .from(userPersonalization)
     .where(eq(userPersonalization.userId, userId))
     .get();
-  const personalization: Personalization =
+  const personalization: Pick<
+    Personalization,
+    "preferredName" | "occupation" | "about"
+  > =
     imported.personalization ??
     storedPersonalization ?? {
-      enabled: true,
       preferredName: null,
       occupation: null,
       about: null,

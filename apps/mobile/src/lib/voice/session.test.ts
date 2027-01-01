@@ -133,7 +133,7 @@ describe("foreground voice lifecycle", () => {
     h.event({ type: "message", message });
     await flush();
     expect(h.onMessage).toHaveBeenCalledWith(message);
-    expect(h.client.setActiveTurn).toHaveBeenCalledWith(message.id);
+    expect(h.client.setActiveTurn).toHaveBeenCalledWith(message.id, "hello");
     h.event({ type: "settled" });
     await flush();
     expect(h.client.setActiveTurn).toHaveBeenLastCalledWith(null);

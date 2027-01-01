@@ -26,6 +26,8 @@
     "./provider-catalog": "./src/provider-catalog.ts",
     "./admin-settings": "./src/admin-settings.ts",
     "./message-stats": "./src/message-stats.ts",
+    "./turn-costs": "./src/turn-costs.ts",
+    "./chat-times": "./src/chat-times.ts",
     "./diagnostics": "./src/diagnostics.ts",
     "./note-error-kind": "./src/note-error-kind.ts",
     "./speech-pieces": "./src/speech-pieces.ts",

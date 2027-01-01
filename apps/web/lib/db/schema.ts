@@ -12,6 +12,8 @@ import type { UIMessage, UIMessagePart, UIDataTypes, UITools } from "ai";
 import {
   CHAT_GENERATION_STATUSES,
   CHAT_KINDS,
+  DEFAULT_IMAGE_MAX_SIDE,
+  DEFAULT_MINIMUM_REPLY_WORDS,
   SCHEDULED_TASK_RUN_STATUSES,
   SCHEDULED_TASK_RUN_TRIGGERS,
   type ChatGenerationStatus,
@@ -248,6 +250,15 @@ export const userPersonalization = sqliteTable("user_personalization", {
   preferredName: text("preferred_name"),
   occupation: text("occupation"),
   about: text("about"),
+  minimumReplyWords: integer("minimum_reply_words")
+    .default(DEFAULT_MINIMUM_REPLY_WORDS)
+    .notNull(),
+  imageMaxSide: integer("image_max_side")
+    .default(DEFAULT_IMAGE_MAX_SIDE)
+    .notNull(),
+  sendFullImages: integer("send_full_images", { mode: "boolean" })
+    .default(false)
+    .notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
     .notNull(),
@@ -841,6 +852,10 @@ export const uploads = sqliteTable(
     }).notNull(),
     size: integer("size").notNull(),
     pageCount: integer("page_count"),
+    // The user's limit when the image was added; null sends it as it is.
+    // Kept per image, so a new limit does not change what an older chat sends
+    // and with that lose the provider's cached copy of it.
+    imageMaxSide: integer("image_max_side"),
     extractedText: text("extracted_text"),
     truncated: integer("truncated", { mode: "boolean" })
       .default(false)
@@ -1196,6 +1211,25 @@ export const voiceSessions = sqliteTable("voice_sessions", {
   authSessionId: text("auth_session_id").notNull().references(() => session.id, { onDelete: "cascade" }),
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+// How long both sides of one call spoke. The device sends its totals again and
+// again during the call, so a crash loses only the last seconds.
+export const voiceSpeaking = sqliteTable(
+  "voice_speaking",
+  {
+    sessionId: text("session_id").primaryKey(),
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chats.id, { onDelete: "cascade" }),
+    userMs: integer("user_ms").notNull(),
+    assistantMs: integer("assistant_ms").notNull(),
+    // Every message of the call with its own times, for the words per minute.
+    turns: text("turns", { mode: "json" })
+      .$type<{ id: string; userMs: number; assistantMs: number; typed?: true; cut?: true }[]>()
+      .notNull(),
+  },
+  (table) => [index("voice_speaking_chatId_idx").on(table.chatId)],
+);
 
 // Frozen UIMessage snapshots: edits and later turns never change a public link.
 export const chatShares = sqliteTable("chat_shares", {

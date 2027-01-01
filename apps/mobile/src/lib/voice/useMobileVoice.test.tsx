@@ -75,7 +75,7 @@ const config = { chatId: "chat", projectId: null, modelConfigId: "model", webSea
  * which a held call has to remember.
  */
 function Harness({ chatId = "chat", onMessage = () => {} }: { chatId?: string; onMessage?: (message: unknown) => void }) {
-  voice = useMobileVoice({ chatId, projectId: "project", isNew: true, onMessage, onRefresh: () => {}, onPersisted: () => {} });
+  voice = useMobileVoice({ chatId, projectId: "project", isNew: true, onMessage, onRefresh: () => {}, onPersisted: () => {}, onSpeakingSaved: () => {} });
   return null;
 }
 function appState(state: string) { mocks.appState.currentState = state; change(state); }
@@ -345,7 +345,7 @@ it("shows the running call from the first drawing on, so that nothing else start
    * included. The other tests only see the last one.
    */
   function First() {
-    drawn.push(useMobileVoice({ chatId: "chat", projectId: null, isNew: false, onMessage() {}, onRefresh() {}, onPersisted() {} }).busy);
+    drawn.push(useMobileVoice({ chatId: "chat", projectId: null, isNew: false, onMessage() {}, onRefresh() {}, onPersisted() {}, onSpeakingSaved() {} }).busy);
     return null;
   }
   // Act: the chat is drawn again.

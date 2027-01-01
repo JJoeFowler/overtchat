@@ -484,6 +484,9 @@ function ChatSurface({
     void qc.invalidateQueries({ queryKey: queryKeys.chatMessages(chatId) });
     void qc.invalidateQueries({ queryKey: queryKeys.chatUsage(chatId) });
   }, [chatId, qc]);
+  const handleSpeakingSaved = useCallback(() => {
+    void qc.invalidateQueries({ queryKey: queryKeys.chatUsage(chatId) });
+  }, [chatId, qc]);
   const voice = useMobileVoice({
     chatId,
     projectId,
@@ -493,6 +496,7 @@ function ChatSurface({
       : [...current, message]),
     onRefresh: setMessages,
     onPersisted: handleGenerationSettled,
+    onSpeakingSaved: handleSpeakingSaved,
   });
   // Read by a refresh that finishes later. Updated after each render rather
   // than during it, which the React Compiler requires of a ref.
@@ -762,9 +766,20 @@ function ChatSurface({
   useLayoutEffect(() => {
     navigation.setOptions({
       headerTitle:
-        project || scheduledTaskName
+        usage || project || scheduledTaskName
           ? () => (
               <View style={styles.headerChips}>
+                {/* Not beside New chat, where a missed tap starts a new chat. */}
+                {usage && (
+                  <ChatUsageButton
+                    usage={usage}
+                    compact={!!project || !!scheduledTaskName}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      usageSheetRef.current?.present();
+                    }}
+                  />
+                )}
                 {project && (
                   <Pressable
                     accessibilityRole="link"
@@ -797,6 +812,7 @@ function ChatSurface({
                     hitSlop={8}
                     style={({ pressed }) => [
                       styles.projectChip,
+                      project && { flexShrink: 0 },
                       { backgroundColor: pressed ? colors.muted : "transparent" },
                     ]}
                   >
@@ -824,15 +840,6 @@ function ChatSurface({
           : "",
       headerRight: () => (
         <View style={{ flexDirection: "row", alignItems: "center" }}>
-          {usage && (
-            <ChatUsageButton
-              usage={usage}
-              onPress={() => {
-                Keyboard.dismiss();
-                usageSheetRef.current?.present();
-              }}
-            />
-          )}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t("sidebar.nav.newChat")}
@@ -1226,6 +1233,7 @@ function ChatSurface({
       projectId,
       modelConfigId: selectedId,
       webSearchEnabled: searchAvailable,
+      openuiEnabled,
       reasoningLevel,
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
@@ -1541,6 +1549,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 6,
     maxWidth: 220,
+    flexShrink: 1,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,

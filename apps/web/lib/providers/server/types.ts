@@ -66,7 +66,8 @@ export type AnthropicCacheControl = NonNullable<
 
 export type PromptCacheStrategy =
   | { kind: "anthropic"; cacheControl: AnthropicCacheControl }
-  | { kind: "openai" };
+  /** `ttl` is set for the longer cache, whose writes cost more. */
+  | { kind: "openai"; ttl?: "12h" };
 
 export interface ProviderAdapter {
   readonly id: ProviderId;

@@ -5,14 +5,34 @@ import { useTheme } from "@/lib/theme";
 const RADIUS = 9;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-/** Stroke color for a context reading: muted, then warning, then critical. */
+/**
+ * The warning color, as sRGB equivalents of web's --context-warning. There is
+ * one for the dark look and a darker one for the light look, where the first
+ * would be hard to read. The ring, the usage chip and the usage sheet all take
+ * it from here, so that a warning always looks the same.
+ *
+ * @returns The color for the look that is shown now.
+ */
+export function useWarningTone(): string {
+  return useTheme().scheme === "dark" ? "#e1a447" : "#a36500";
+}
+
+/**
+ * Stroke color for a context reading: muted, then warning, then critical. The
+ * critical state is checked first, since a reading that is critical has passed
+ * the warning as well. Without a reading the color is muted.
+ *
+ * @param values - The reading, or undefined while there is none. Where the two
+ *   limits lie is decided where it is made.
+ * @returns A color of the current look.
+ */
 export function useContextTone(
   values: ContextMeterValues | undefined,
 ): string {
-  const { colors, scheme } = useTheme();
+  const { colors } = useTheme();
+  const warning = useWarningTone();
   if (values?.critical) return colors.destructive;
-  // sRGB equivalents of web's --context-warning colors.
-  if (values?.warning) return scheme === "dark" ? "#e1a447" : "#a36500";
+  if (values?.warning) return warning;
   return colors.mutedForeground;
 }
 

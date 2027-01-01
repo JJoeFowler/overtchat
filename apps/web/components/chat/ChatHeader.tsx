@@ -8,11 +8,36 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { SidebarToggle } from "@/components/SidebarToggle";
 import { ProjectIcon } from "@/components/projects/ProjectIcon";
+import type { CacheOnDevice, SpeakingTimes } from "@overtchat/shared/chat-times";
+import type { TurnCosts } from "@overtchat/shared/turn-costs";
 import type { UsageTotals } from "@/lib/usage/types";
 import { UsageIndicator } from "./UsageIndicator";
 import { ChatFilesButton } from "./ChatFiles";
 import { ShareChatButton } from "./ShareChatDialog";
 
+/**
+ * The bar above a chat: where it belongs (its project or scheduled task), its
+ * title, and its buttons for files, sharing, usage and temporary mode.
+ *
+ * @remarks
+ * It holds no state and fetches nothing, so that everything it shows fits the
+ * chat below it. A part whose value is missing is left out. The usage values
+ * are passed straight on to UsageIndicator, which decides what is worth
+ * showing.
+ *
+ * The switch for temporary mode is only there before the first message. After
+ * that, a temporary chat keeps a badge that can't be clicked, because it can no
+ * longer be turned into a saved one.
+ *
+ * @param props.title - The chat's title; null for a new chat without one.
+ * @param props.contextUsage - How full the model's memory is.
+ * @param props.sessionUsage - What the chat's replies have cost.
+ * @param props.imageUsage - What its pictures have cost.
+ * @param props.turnCosts - The number of turns and what they cost.
+ * @param props.speaking - How long each side has spoken in calls.
+ * @param props.cache - How long the prompt cache still holds.
+ * @param props.shareChatId - The chat to share; left out when it can't be.
+ */
 export function ChatHeader({
   title,
   project,
@@ -20,6 +45,9 @@ export function ChatHeader({
   contextUsage,
   sessionUsage,
   imageUsage,
+  turnCosts,
+  speaking,
+  cache,
   showTempToggle,
   temporary,
   onToggleTemporary,
@@ -40,6 +68,9 @@ export function ChatHeader({
   contextUsage?: { usedTokens: number; contextWindow?: number };
   sessionUsage?: UsageTotals;
   imageUsage?: UsageTotals;
+  turnCosts?: TurnCosts;
+  speaking?: SpeakingTimes;
+  cache?: CacheOnDevice;
   showTempToggle: boolean;
   temporary: boolean;
   onToggleTemporary: () => void;
@@ -109,6 +140,9 @@ export function ChatHeader({
           contextUsage={contextUsage}
           sessionUsage={sessionUsage}
           imageUsage={imageUsage}
+          turnCosts={turnCosts}
+          speaking={speaking}
+          cache={cache}
         />
         {showTempToggle ? (
           <Button

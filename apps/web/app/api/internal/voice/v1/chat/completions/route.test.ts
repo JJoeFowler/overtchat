@@ -21,7 +21,7 @@ describe("unified voice bridge", () => {
     vi.resetAllMocks();
     mocks.authorize.mockReturnValue(true);
     mocks.ticket.mockReturnValue({ sessionId: "voice", userId: "user", chatId: "chat", projectId: null,
-      modelConfigId: "model", webSearchEnabled: true, timeZone: "UTC", reasoningLevel: "high", expiresAt: Date.now() / 1000 + 600 });
+      modelConfigId: "model", webSearchEnabled: true, openuiEnabled: true, timeZone: "UTC", reasoningLevel: "high", expiresAt: Date.now() / 1000 + 600 });
     mocks.principal.mockReturnValue({ id: "user", role: "admin" });
     mocks.run.mockResolvedValue(new Response("Conflict", { status: 409 }));
   });
@@ -37,6 +37,8 @@ describe("unified voice bridge", () => {
     expect(mocks.run).toHaveBeenCalledWith(expect.any(Request), { id: "user", role: "admin" }, expect.objectContaining({
       messages: [{ id: "voice:voice:turn", role: "user", parts: [{ type: "text", text: "Speak now" }] }],
       clientRequestId: "voice:voice:turn", responseStyle: "voice", reasoningLevel: "high", webSearchEnabled: true,
+      openuiSupported: true, openuiEnabled: true, documentsSupported: true, codeExecutionSupported: true,
+      gmailComposeSupported: true, scheduledTasksSupported: true,
     }), expect.objectContaining({ voiceSessionId: "voice" }));
   });
   it("rejects expired leases and unauthenticated sidecars", async () => {

@@ -23,6 +23,21 @@ export const personalization: Translation["personalization"] = {
       title: "更多关于你的信息",
       description: "希望记住的兴趣、价值观或偏好。",
     },
+    minimumReplyWords: {
+      title: "回复的最小长度",
+      description:
+        "在内容足够时，回复大约至少应有多少个词，语音回复也适用。设为 0 则由模型决定。",
+    },
+    imageMaxSide: {
+      title: "照片尺寸上限",
+      description:
+        "模型收到的照片副本的最长边（像素）。更大的照片会缩小到此尺寸，从而降低费用，原图会保留。适用于之后添加的照片。",
+    },
+    sendFullImages: {
+      title: "以原始尺寸发送照片",
+      description:
+        "用于查看极小的细节。手机照片的费用可能因此增加数倍。",
+    },
     optionalPlaceholder: "选填",
     savedToast: "个性化设置已保存",
     saveError: "保存个性化设置失败。",

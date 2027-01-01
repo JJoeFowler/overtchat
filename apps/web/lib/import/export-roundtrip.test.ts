@@ -57,6 +57,9 @@ raw.exec(`
     preferred_name TEXT,
     occupation TEXT,
     about TEXT,
+    minimum_reply_words INTEGER DEFAULT 200 NOT NULL,
+    image_max_side INTEGER DEFAULT 1536 NOT NULL,
+    send_full_images INTEGER DEFAULT false NOT NULL,
     created_at INTEGER NOT NULL DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)),
     updated_at INTEGER NOT NULL DEFAULT (cast(unixepoch('subsecond') * 1000 as integer))
   );
@@ -338,14 +341,20 @@ describe("native export/import compatibility", () => {
     });
   });
 
+  /**
+   * A setting that is missing from the export is lost when somebody moves to
+   * another server, and they notice it only much later. The newer values differ
+   * from the defaults except the memory size, so one that was forgotten shows.
+   */
   it("round-trips personalization and memories in a full export", async () => {
     raw
       .prepare(
         `INSERT INTO user_personalization (
-          user_id, enabled, preferred_name, occupation, about
-        ) VALUES (?, ?, ?, ?, ?)`,
+          user_id, enabled, preferred_name, occupation, about,
+          minimum_reply_words, image_max_side, send_full_images
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run("user", 1, "Boomer", "Engineer", "Builds self-hosted software.");
+      .run("user", 1, "Boomer", "Engineer", "Builds self-hosted software.", 350, 1024, 1);
     raw
       .prepare(
         `INSERT INTO memories (id, user_id, key, value)
@@ -360,6 +369,9 @@ describe("native export/import compatibility", () => {
       preferredName: "Boomer",
       occupation: "Engineer",
       about: "Builds self-hosted software.",
+      minimumReplyWords: 350,
+      imageMaxSide: 1_024,
+      sendFullImages: true,
     });
     expect(payload.memories).toMatchObject([
       { key: "response_style", value: "Prefer concise answers." },
@@ -374,7 +386,9 @@ describe("native export/import compatibility", () => {
       raw
         .prepare(
           `SELECT enabled, preferred_name AS preferredName,
-                  occupation, about
+                  occupation, about, minimum_reply_words AS minimumReplyWords,
+               image_max_side AS imageMaxSide,
+                  send_full_images AS sendFullImages
            FROM user_personalization WHERE user_id = ?`,
         )
         .get("restored-user"),
@@ -383,6 +397,9 @@ describe("native export/import compatibility", () => {
       preferredName: "Boomer",
       occupation: "Engineer",
       about: "Builds self-hosted software.",
+      minimumReplyWords: 350,
+      imageMaxSide: 1_024,
+      sendFullImages: 1,
     });
     expect(
       raw

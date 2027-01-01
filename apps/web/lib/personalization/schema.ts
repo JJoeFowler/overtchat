@@ -1,8 +1,11 @@
 import { z } from "zod";
 import {
   ABOUT_MAX_LENGTH,
+  IMAGE_MAX_SIDE_LIMIT,
+  IMAGE_MAX_SIDE_MINIMUM,
   MEMORY_KEY_MAX_LENGTH,
   MEMORY_VALUE_MAX_LENGTH,
+  MINIMUM_REPLY_WORDS_LIMIT,
   OCCUPATION_MAX_LENGTH,
   PREFERRED_NAME_MAX_LENGTH,
 } from "@overtchat/shared";
@@ -10,8 +13,13 @@ import {
 export {
   ABOUT_MAX_LENGTH,
   MEMORY_ENTRY_LIMIT,
+  DEFAULT_IMAGE_MAX_SIDE,
+  DEFAULT_MINIMUM_REPLY_WORDS,
+  IMAGE_MAX_SIDE_LIMIT,
+  IMAGE_MAX_SIDE_MINIMUM,
   MEMORY_KEY_MAX_LENGTH,
   MEMORY_VALUE_MAX_LENGTH,
+  MINIMUM_REPLY_WORDS_LIMIT,
   OCCUPATION_MAX_LENGTH,
   PERSONALIZATION_CONTEXT_BYTE_LIMIT,
   PREFERRED_NAME_MAX_LENGTH,
@@ -41,6 +49,21 @@ export const PersonalizationInputSchema = z.object({
   preferredName: optionalProfileField(PREFERRED_NAME_MAX_LENGTH),
   occupation: optionalProfileField(OCCUPATION_MAX_LENGTH),
   about: optionalProfileField(ABOUT_MAX_LENGTH),
+  // This one and those below may be missing, which means "unchanged". An older
+  // app doesn't know them and would otherwise reset them with every save.
+  minimumReplyWords: z
+    .number()
+    .int()
+    .min(0)
+    .max(MINIMUM_REPLY_WORDS_LIMIT)
+    .optional(),
+  imageMaxSide: z
+    .number()
+    .int()
+    .min(IMAGE_MAX_SIDE_MINIMUM)
+    .max(IMAGE_MAX_SIDE_LIMIT)
+    .optional(),
+  sendFullImages: z.boolean().optional(),
 });
 
 export const MemoryInputSchema = z.object({

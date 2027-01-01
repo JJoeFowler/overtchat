@@ -33,6 +33,9 @@ export type ExportPayload = {
     preferredName: string | null;
     occupation: string | null;
     about: string | null;
+    minimumReplyWords: number;
+    imageMaxSide: number;
+    sendFullImages: boolean;
   };
   memories?: Array<{
     key: string;
@@ -86,6 +89,21 @@ export async function exportChat(
   };
 }
 
+/**
+ * Puts everything of a person into one object, which becomes the file they
+ * download: all chats with their messages, the settings and the memories.
+ *
+ * The settings include how replies and photos are handled, so that they come
+ * back with an import. They are missing for somebody who never saved any, and
+ * an import then leaves the settings alone.
+ *
+ * The chats are loaded one after the other, newest first, to keep the database
+ * free for others. One that is deleted meanwhile is left out.
+ *
+ * @param userId - The person, whose login the caller has checked.
+ * @returns The export, with times as ISO texts. Attached files aren't in it,
+ *   only their names and addresses in the messages.
+ */
 export async function exportAllChats(userId: string): Promise<ExportPayload> {
   const [list, profileRows, memoryRows] = await Promise.all([
     db
@@ -99,6 +117,9 @@ export async function exportAllChats(userId: string): Promise<ExportPayload> {
         preferredName: userPersonalization.preferredName,
         occupation: userPersonalization.occupation,
         about: userPersonalization.about,
+        minimumReplyWords: userPersonalization.minimumReplyWords,
+        imageMaxSide: userPersonalization.imageMaxSide,
+        sendFullImages: userPersonalization.sendFullImages,
       })
       .from(userPersonalization)
       .where(eq(userPersonalization.userId, userId))

@@ -29,6 +29,15 @@ export const settings: Translation["settings"] = {
         description: "Affiche le coût de la session dans l’en-tête du chat.",
         toggle: "Afficher le coût de la session",
       },
+      costLimit: {
+        off: "Désactivé",
+        averageTitle: "Avertir du coût moyen par tour",
+        averageDescription:
+          "Limite en cents, par exemple 1,5. Au-delà, le coût change de couleur. Laissez vide pour ne pas être averti.",
+        riseTitle: "Avertir quand le coût par tour augmente",
+        riseDescription:
+          "Limite en cents. Compare les 10 derniers tours aux 10 précédents. Laissez vide pour ne pas être averti.",
+      },
     },
   },
   appearance: {

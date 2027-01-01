@@ -24,6 +24,15 @@ export const settings = {
         description: "Show session cost in the chat header.",
         toggle: "Show session cost",
       },
+      costLimit: {
+        off: "Off",
+        averageTitle: "Warn about the average cost per turn",
+        averageDescription:
+          "Limit in cents, such as 1.5. The cost changes color above it. Leave empty for no warning.",
+        riseTitle: "Warn when the cost per turn rises",
+        riseDescription:
+          "Limit in cents. Compares the last 10 turns with the 10 before them. Leave empty for no warning.",
+      },
     },
   },
   appearance: {

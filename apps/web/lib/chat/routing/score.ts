@@ -11,6 +11,7 @@ import type { ModelConfigRow } from "@/lib/db/modelConfigs";
 import type { NewGenerationUsageRow } from "@/lib/db/schema";
 import { resolveModelCapabilities } from "@/lib/providers/server/model-catalog";
 import { estimateGenerationCost } from "@/lib/providers/server/model-cost";
+import { withoutLongOpenAICache } from "@/lib/providers/server/openai-long-cache";
 import { createConfiguredLanguageModel } from "@/lib/providers/server/registry";
 import type { RouterMessage } from "./resolve";
 
@@ -154,7 +155,10 @@ export async function scoreConditions({
       headers: modelConfig.headers,
       chatId,
       model: modelConfig.model,
-      providerOptions: modelConfig.providerOptions,
+      // Each of these prompts is sent once.
+      providerOptions:
+        modelConfig.providerOptions &&
+        withoutLongOpenAICache(modelConfig.providerOptions),
       maxOutputTokens: capabilities?.maxOutputTokens,
       supportsStructuredOutput: structured,
     });

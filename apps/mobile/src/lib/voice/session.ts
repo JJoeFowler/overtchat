@@ -13,7 +13,7 @@
  * tests replace them.
  */
 
-import { CALL_SIGNAL_MS, CallAudio, OvertChatVoiceClient, type VoiceClientCallbacks, type VoiceClientStatus } from "@overtchat/voice-client";
+import { CALL_SIGNAL_MS, CallAudio, OvertChatVoiceClient, textOf, type VoiceClientCallbacks, type VoiceClientStatus } from "@overtchat/voice-client";
 import type { ChatReasoningLevel, VoiceSessionGrant } from "@overtchat/shared";
 import type { UIMessage } from "ai";
 import { note, noteError, wantsFullErrors, type NoteDetails } from "@overtchat/shared/diagnostics";
@@ -861,7 +861,7 @@ export class MobileVoiceSession {
             this.messagesSeen++;
             this.deps.onMessage(event.message);
             if (event.message.role === "user") {
-              line.client?.setActiveTurn(event.message.id);
+              line.client?.setActiveTurn(event.message.id, textOf(event.message));
               this.deps.onPersisted();
             }
           } else if (event.type === "settled") {
